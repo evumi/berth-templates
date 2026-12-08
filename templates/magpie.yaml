@@ -1,0 +1,48 @@
+id: magpie
+name: Magpie
+icon: magpie
+website: https://github.com/yetone/magpie
+description:
+  en: AI gateway with OpenAI, Anthropic and Gemini compatible APIs and a web console, for coding agents on other machines. Create a gateway key in the console for each client. The console key is full administrative access to the subscriptions stored here. The optional 1.6 GB on-device masking model is not enabled.
+  zh: AI 网关，提供 OpenAI、Anthropic、Gemini 兼容接口和 Web 管理页，供其他机器上的编程 agent 使用。每个客户端都要在管理页里创建 gateway key。管理页密钥即是对此处所存订阅凭据的完整管理权限。不启用约 1.6 GB 的本地脱敏模型。
+rollouts:
+  magpie:
+    # One settings file with a single writer: never run two copies.
+    strategy: recreate
+    # No HTTP health path is documented; Berth checks that port 3430 accepts connections.
+variables:
+  - key: MAGPIE_PUBLIC_URL
+    required: true
+    description:
+      en: Public HTTPS address of this service (the domain Berth assigns or yours), shown in the console and connection examples.
+      zh: 本服务的公网 HTTPS 地址（Berth 分配的域名或自定义域名），用于管理页和连接示例。
+  - key: MAGPIE_WEB_KEY
+    generate: secret
+    description:
+      en: Console key. Open <public URL>/?k=<key> to sign in; it stays the same across restarts.
+      zh: 管理页密钥。打开 <公网地址>/?k=<密钥> 登录，重启后保持不变。
+  - key: DO_NOT_TRACK
+    default: "1"
+    description:
+      en: 1 turns off Magpie's daily usage ping; set 0 to allow it.
+      zh: 1 表示关闭 Magpie 的每日使用统计上报，设为 0 则允许。
+compose: |
+  services:
+    magpie:
+      # Magpie v0.1.1327 (the Stable channel on 2026-10-31)
+      image: ghcr.io/yetone/magpie@sha256:85e5b25a9b72ffc4de4bccb94743f4afb17a86a74d90b6260c03f29268d2f45e
+      # Gateway and console in one process; the console port also answers /v1, /mcp and the
+      # other gateway routes, so only it is published.
+      command: ["serve", "--web=0.0.0.0:3430"]
+      ports: ["3430"]
+      environment:
+        MAGPIE_PUBLIC_URL: ${MAGPIE_PUBLIC_URL}
+        MAGPIE_WEB_KEY: ${MAGPIE_WEB_KEY}
+        DO_NOT_TRACK: ${DO_NOT_TRACK}
+      volumes:
+        - magpie-config:/config
+      deploy:
+        resources:
+          limits: {cpus: "1", memory: 1G}
+  volumes:
+    magpie-config: {}

@@ -1,0 +1,121 @@
+id: sub2api
+name: Sub2API
+icon: sub2api
+website: https://github.com/Wei-Shaw/sub2api
+description:
+  en: AI API subscription relay with an admin console. Managed PostgreSQL and Redis can each be created new or bound to an existing database. PostgreSQL requires session pooling; existing databases must have session pooling deployed before binding.
+  zh: AI API 订阅中转，带管理后台。托管 PostgreSQL 和 Redis 均可新建或绑定已有数据库。PostgreSQL 要求会话连接池；已有实例须先部署会话池模式再绑定。
+databases:
+  - name: sub2api-postgres
+    kind: postgres
+    env_prefix: DATABASE
+    bind: either
+    # lib/pq and session advisory locks require a session-affine connection.
+    pool_mode: session
+    link_to: [sub2api]
+  - name: sub2api-redis
+    kind: redis
+    env_prefix: REDIS
+    bind: either
+    link_to: [sub2api]
+rollouts:
+  sub2api:
+    # One data volume and schema migrations at startup: never run two versions at once.
+    strategy: recreate
+    health_path: /health
+variables:
+  - key: ADMIN_EMAIL
+    required: true
+    description:
+      en: Email of the first administrator, created on first start.
+      zh: 首次启动时创建的管理员邮箱。
+  - key: ADMIN_PASSWORD
+    generate: password
+    description:
+      en: Password of the first administrator.
+      zh: 首个管理员的密码。
+  - key: JWT_SECRET
+    generate: secret
+    description:
+      en: Signs login sessions. Must stay fixed, otherwise every restart signs everyone out.
+      zh: 登录会话签名密钥。必须固定，否则每次重启都会让所有人掉线。
+  - key: TOTP_ENCRYPTION_KEY
+    generate: secret
+    description:
+      en: Encrypts two-factor secrets. Changing it breaks every enrolled 2FA.
+      zh: 两步验证密钥的加密密钥。更换后已绑定的 2FA 全部失效。
+compose: |
+  services:
+    sub2api:
+      # Sub2API v0.2.19, official GHCR distribution (same content digest as Docker Hub).
+      image: ghcr.io/wei-shaw/sub2api@sha256:969e5c0fddc13f52be2772ea86e8e03ee2261f80ff08495916ffff68292c8380
+      # Retry the app inside the same container: Docker restart can reassign Berth's
+      # ephemeral host port. Forward stop signals and preserve a permanent failure.
+      command:
+        - sh
+        - -c
+        - |
+          # Bound credentials arrive at deploy time; Sub2API uses a different DB name key.
+          export DATABASE_DBNAME="$$DATABASE_NAME"
+          child=
+          stop() {
+            trap - TERM INT
+            if [ -n "$$child" ]; then
+              kill -TERM "$$child" 2>/dev/null || true
+              wait "$$child" || true
+            fi
+            exit 143
+          }
+          trap stop TERM INT
+          for attempt in 1 2 3; do
+            /app/sub2api &
+            child=$$!
+            wait "$$child"
+            code=$$?
+            child=
+            [ "$$code" -eq 0 ] && exit 0
+            [ "$$attempt" -eq 3 ] && exit "$$code"
+            sleep 2 &
+            child=$$!
+            wait "$$child"
+            child=
+          done
+      ports: ["8080"]
+      environment:
+        AUTO_SETUP: "true"
+        SERVER_HOST: 0.0.0.0
+        SERVER_PORT: "8080"
+        SERVER_MODE: release
+        DATABASE_HOST: ${DATABASE_HOST}
+        DATABASE_PORT: ${DATABASE_PORT}
+        DATABASE_USER: ${DATABASE_USER}
+        DATABASE_PASSWORD: ${DATABASE_PASSWORD}
+        DATABASE_NAME: ${DATABASE_NAME}
+        DATABASE_SSLMODE: disable
+        # Session pooling pins server connections; leave room for other apps and maintenance.
+        DATABASE_MAX_OPEN_CONNS: "20"
+        DATABASE_MAX_IDLE_CONNS: "5"
+        REDIS_HOST: ${REDIS_HOST}
+        REDIS_PORT: ${REDIS_PORT}
+        REDIS_PASSWORD: ${REDIS_PASSWORD}
+        # A new Redis has no _DB (index 0); a bound one gets its own index from the link.
+        REDIS_DB: ${REDIS_DB:-0}
+        ADMIN_EMAIL: ${ADMIN_EMAIL}
+        ADMIN_PASSWORD: ${ADMIN_PASSWORD}
+        JWT_SECRET: ${JWT_SECRET}
+        TOTP_ENCRYPTION_KEY: ${TOTP_ENCRYPTION_KEY}
+      volumes:
+        - sub2api-data:/app/data
+      healthcheck:
+        test: ["CMD-SHELL", "wget -q -T 5 -O /dev/null http://localhost:8080/health || exit 1"]
+        interval: 5s
+        timeout: 10s
+        retries: 3
+        # Fresh cross-node migrations may restart once; pricing falls back after a network
+        # timeout. Allow initialization to finish while still requiring a healthy HTTP API.
+        start_period: 300s
+      deploy:
+        resources:
+          limits: {cpus: "1", memory: 512M}
+  volumes:
+    sub2api-data: {}

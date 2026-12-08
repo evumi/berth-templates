@@ -1,0 +1,109 @@
+id: sluice
+name: Sluice
+icon: sluice
+website: https://github.com/evumi/sluice
+description:
+  en: Metered AI API gateway and console with OpenAI, Anthropic, and Codex compatible APIs. Users sign in, buy plans or top up a wallet, and call models with their own keys. Application data lives in PostgreSQL, Redis shares rate limits, and a volume preserves in-place console upgrades pulled directly from Docker Hub. Configure mail (Resend) and payments (Pancake/Waffo, Stripe, Alipay, WeChat Pay, EasyPay, gift cards) in the console after signing in with the admin password.
+  zh: 计量计费的 AI API 网关与控制台，兼容 OpenAI、Anthropic 和 Codex 接口。用户登录后购买套餐或充值钱包，用自己的 key 调用模型。业务数据存放在 PostgreSQL 中，Redis 共享限流，持久卷保留从 Docker Hub 原地安装的控制台升级版本。用管理员密码登录后，可在控制台配置邮件（Resend）与多种支付方式（Pancake/Waffo、Stripe、支付宝、微信支付、易支付、礼品卡）。
+databases:
+  - name: sluice-postgres
+    kind: postgres
+    env_prefix: DATABASE
+    # Berth provides a dedicated database/user through its transaction pool.
+    bind: either
+    link_to: [sluice]
+  - name: sluice-redis
+    kind: redis
+    env_prefix: REDIS
+    # Holds rate limits, concurrency slots and settings notices; keys start with "sluice:".
+    bind: either
+    link_to: [sluice]
+rollouts:
+  sluice:
+    # Data lives in PostgreSQL. /data only holds console-installed upgrade binaries
+    # (atomic renames), the usage spill (per-process files under flock, replayed
+    # idempotently) and temporary upload spools, so old and new copies may share it.
+    strategy: bluegreen
+    volume_overlap: true
+    health_path: /healthz
+variables:
+  - key: SLUICE_PUBLIC_URL
+    required: true
+    description:
+      en: Public HTTPS address of this service (the domain Berth assigns or yours), used in sign-in links, OAuth callbacks and payment webhooks.
+      zh: 本服务的公网 HTTPS 地址（Berth 分配的域名或自定义域名），用于登录链接、OAuth 回调和支付回调。
+  - key: SLUICE_UPSTREAM_BASE_URL
+    required: true
+    description:
+      en: Base URL of the upstream AI gateway every call is forwarded to, for example a Magpie or Sub2API service.
+      zh: 所有调用转发到的上游 AI 网关地址，例如 Magpie 或 Sub2API 服务。
+  - key: SLUICE_UPSTREAM_API_KEY
+    default: ""
+    description:
+      en: API key Sluice sends to the upstream. Leave empty if the upstream needs none.
+      zh: Sluice 调用上游时使用的 API key。上游不需要时留空。
+  - key: SLUICE_ADMIN_EMAIL
+    required: true
+    description:
+      en: Platform admin created on first start. Signs in with the password below, before any mail is configured.
+      zh: 首次启动时创建的平台管理员。在配置邮件之前，用下面的密码登录。
+  - key: SLUICE_ADMIN_PASSWORD
+    generate: password
+    description:
+      en: Password of the platform admin. Changing it later does not reset a password already set.
+      zh: 平台管理员的密码。之后修改不会重置已设置的密码。
+  - key: SLUICE_API_KEY_PEPPER
+    generate: secret
+    description:
+      en: Hashes API keys and encrypts the mail and payment settings stored in PostgreSQL. Must stay fixed; changing it invalidates every API key and saved setting.
+      zh: 用于 API key 哈希，并加密存放在 PostgreSQL 中的邮件和支付设置。必须固定，更换后所有 API key 和已保存的设置失效。
+  - key: SLUICE_GITHUB_CLIENT_ID
+    default: ""
+    description:
+      en: Optional GitHub OAuth app client ID for "Sign in with GitHub". Callback <public URL>/api/auth/oauth/github/callback.
+      zh: 可选，GitHub OAuth 应用的 Client ID，用于 GitHub 登录。回调地址 <公网地址>/api/auth/oauth/github/callback。
+  - key: SLUICE_GITHUB_CLIENT_SECRET
+    default: ""
+    description:
+      en: Client secret of that GitHub OAuth app.
+      zh: 该 GitHub OAuth 应用的 Client Secret。
+  - key: SLUICE_GOOGLE_CLIENT_ID
+    default: ""
+    description:
+      en: Optional Google OAuth client ID for "Sign in with Google". Callback <public URL>/api/auth/oauth/google/callback.
+      zh: 可选，Google OAuth 客户端 ID，用于 Google 登录。回调地址 <公网地址>/api/auth/oauth/google/callback。
+  - key: SLUICE_GOOGLE_CLIENT_SECRET
+    default: ""
+    description:
+      en: Client secret of that Google OAuth client.
+      zh: 该 Google OAuth 客户端的 Client Secret。
+compose: |
+  services:
+    sluice:
+      # Sluice v1.7.1 (linux/amd64 and linux/arm64), public on Docker Hub.
+      image: docker.io/virgo/sluice:1.7.1@sha256:a27df9a2bfbba4eee76b712e192db57e4476180caa6d529e5efc8a839c16b747
+      command: ["serve"]
+      ports: ["8080"]
+      stop_grace_period: 100s
+      volumes: ["sluice-data:/data"]
+      # New database URLs are rendered here; existing DATABASE links inject the URL.
+      # REDIS_URL comes from the managed Redis link.
+      environment:
+        DATABASE_URL: ${DATABASE_URL}
+        SLUICE_PUBLIC_URL: ${SLUICE_PUBLIC_URL}
+        SLUICE_UPSTREAM_BASE_URL: ${SLUICE_UPSTREAM_BASE_URL}
+        SLUICE_UPSTREAM_API_KEY: ${SLUICE_UPSTREAM_API_KEY}
+        SLUICE_ADMIN_EMAIL: ${SLUICE_ADMIN_EMAIL}
+        SLUICE_ADMIN_PASSWORD: ${SLUICE_ADMIN_PASSWORD}
+        SLUICE_API_KEY_PEPPER: ${SLUICE_API_KEY_PEPPER}
+        SLUICE_GITHUB_CLIENT_ID: ${SLUICE_GITHUB_CLIENT_ID}
+        SLUICE_GITHUB_CLIENT_SECRET: ${SLUICE_GITHUB_CLIENT_SECRET}
+        SLUICE_GOOGLE_CLIENT_ID: ${SLUICE_GOOGLE_CLIENT_ID}
+        SLUICE_GOOGLE_CLIENT_SECRET: ${SLUICE_GOOGLE_CLIENT_SECRET}
+        SLUICE_COOKIE_SECURE: "true"
+        SLUICE_TRUST_PROXY: "true"
+      deploy:
+        resources:
+          limits: {cpus: "1", memory: 512M}
+  volumes:
+    sluice-data: {}

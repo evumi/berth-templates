@@ -1,0 +1,8 @@
+Berth Templates
+Copyright 2025-2026 The Berth Authors
+
+This product includes software developed by the Berth project
+(https://github.com/evumi/berth), licensed under the Apache License, Version 2.0.
+
+Template manifests in templates/ reference third-party container images whose
+upstream software and licenses remain governed by their respective maintainers.

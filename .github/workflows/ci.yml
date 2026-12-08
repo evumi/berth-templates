@@ -1,0 +1,55 @@
+# Validate and publish in one GitHub-hosted job, so the catalog that is uploaded is the one
+# that was just validated.
+---
+name: Validate and publish
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  GOTOOLCHAIN: auto
+  CGO_ENABLED: '0'
+  PUBLISH: "${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}"
+jobs:
+  validate-and-publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    concurrency:
+      group: berth-templates-r2-publish-${{ github.ref }}
+      cancel-in-progress: false
+    steps:
+    - uses: actions/checkout@v5
+    - uses: actions/checkout@v5
+      with:
+        repository: evumi/berth
+        ref: "${{ vars.BERTH_REF || 'main' }}"
+        token: "${{ secrets.BERTH_READ_TOKEN || github.token }}"
+        path: berth
+        persist-credentials: false
+    - uses: actions/setup-go@v6
+      with:
+        go-version-file: berth/go.mod
+        cache: false
+    - run: go vet ./...
+    - run: python3 -I -m unittest discover -s scripts -p 'test_*.py'
+    - name: Validate with Berth's loader and installer, building dist/catalog.json
+      run: scripts/validate.sh berth
+    - name: Install R2 publishing dependency
+      if: env.PUBLISH == 'true'
+      run: |
+        python3 -m venv "$RUNNER_TEMP/r2-aws"
+        "$RUNNER_TEMP/r2-aws/bin/pip" install awscli==1.46.2
+        echo "$RUNNER_TEMP/r2-aws/bin" >> "$GITHUB_PATH"
+    - name: Publish the validated catalog, then move latest.json
+      if: env.PUBLISH == 'true'
+      env:
+        R2_ACCOUNT_ID: "${{ vars.R2_ACCOUNT_ID }}"
+        R2_BUCKET: "${{ vars.R2_BUCKET }}"
+        R2_PUBLIC_URL: "${{ vars.R2_PUBLIC_URL }}"
+        R2_PREFIX: "${{ vars.R2_PREFIX || 'berth-templates' }}"
+        R2_ACCESS_KEY_ID: "${{ secrets.R2_ACCESS_KEY_ID }}"
+        R2_SECRET_ACCESS_KEY: "${{ secrets.R2_SECRET_ACCESS_KEY }}"
+      run: python3 scripts/publish-r2.py dist --commit "$GITHUB_SHA" --published-at "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
