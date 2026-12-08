@@ -1,0 +1,22 @@
+id: excalidraw
+name: Excalidraw
+icon: excalidraw
+website: https://github.com/excalidraw/excalidraw
+description:
+  en: Virtual whiteboard for hand-drawn style diagrams, served as a static web app. Drawings are kept in each visitor's browser (or exported as files); there is no collaboration server and nothing is stored on the server, so live collaboration links do not work. Anyone with the address can use it, so put it behind access control if it should be private.
+  zh: 手绘风格的虚拟白板，以静态网页形式提供。绘图保存在每位访问者的浏览器里（或导出为文件），服务器不保存任何数据，也没有协作服务器，因此实时协作链接不可用。知道地址的人都能使用，需要私有时请自行加访问控制。
+rollouts:
+  excalidraw:
+    # Stateless static files: a new copy can run beside the old one.
+    strategy: bluegreen
+    health_path: /
+compose: |
+  services:
+    excalidraw:
+      # Excalidraw official image, only `latest` is published; this is the build of
+      # 2026-05-06 (nginx 1.27.5), pinned by manifest digest.
+      image: excalidraw/excalidraw@sha256:f7ee194addd607bf831d2af0f0a34463dd4225e426cf35199ef0b12a803398e9
+      ports: ["80"]
+      deploy:
+        resources:
+          limits: {cpus: "0.5", memory: 128M}

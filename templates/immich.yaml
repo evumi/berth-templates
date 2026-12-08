@@ -1,0 +1,101 @@
+id: immich
+name: Immich
+icon: immich
+website: https://immich.app
+description:
+  en: Self-hosted photo and video library with mobile backup, face recognition and smart (CLIP) search. Metadata lives in a bundled PostgreSQL with the VectorChord extension on a volume, originals and thumbnails on the server's volume, downloaded machine-learning models on the machine-learning service's volume, and the job queue in Berth-managed Redis. Open the public URL and create the administrator on the first screen. The first machine-learning job downloads models of several hundred MB, and without a GPU indexing a large library is slow.
+  zh: 自托管的照片和视频库，支持手机自动备份、人脸识别和智能（CLIP）搜索。元数据存放在内置的 PostgreSQL（带 VectorChord 扩展，数据卷）中，原图和缩略图存放在服务端的数据卷中，机器学习模型存放在机器学习服务的数据卷中，任务队列使用 Berth 托管的 Redis。打开公网地址，在首屏创建管理员。首个机器学习任务会下载数百 MB 的模型，没有 GPU 时为大型图库建索引会比较慢。
+databases:
+  - name: immich-redis
+    kind: redis
+    env_prefix: REDIS
+    link_to: [immich]
+rollouts:
+  immich-postgres:
+    strategy: recreate
+  immich:
+    # Runs database migrations at start and owns the upload volume: never run two copies.
+    strategy: recreate
+    health_path: /api/server/ping
+  immich-machine-learning:
+    # Models are cached on a single-writer volume.
+    strategy: recreate
+    health_path: /ping
+variables:
+  - key: DB_PASSWORD
+    generate: password
+    description:
+      en: Password of the bundled PostgreSQL. Set at first start, so it must stay the same afterwards.
+      zh: 内置 PostgreSQL 的密码。首次启动时写入，之后必须保持不变。
+compose: |
+  services:
+    immich-postgres:
+      # Upstream's own database image (PostgreSQL 14 with VectorChord 0.4.3 and pgvecto.rs 0.2.0),
+      # pinned by the digest from Immich v3.4.2's compose. Managed PostgreSQL has no vector
+      # extension, so it is a service of this project, reachable only inside it.
+      image: ghcr.io/immich-app/postgres@sha256:bcf63357191b76a916ae5eb93464d65c07511da41e3bf7a8416db519b40b1c23
+      expose: ["5432"]
+      environment:
+        POSTGRES_USER: postgres
+        POSTGRES_PASSWORD: ${DB_PASSWORD}
+        POSTGRES_DB: immich
+        POSTGRES_INITDB_ARGS: "--data-checksums"
+        PGDATA: /var/lib/postgresql/data/pgdata
+      volumes:
+        - immich-pgdata:/var/lib/postgresql/data
+      deploy:
+        resources:
+          limits: {cpus: "1", memory: 1G}
+    immich-machine-learning:
+      # Immich machine learning v3.4.2, CPU image; pinned by manifest digest.
+      image: ghcr.io/immich-app/immich-machine-learning@sha256:739405742a79bd7447227c553bb62ed5491aa36acf00bc667af7f9c93b6fae91
+      expose: ["3003"]
+      environment:
+        MACHINE_LEARNING_MODEL_REVISION: v2
+        # One worker, and models are unloaded after a minute idle, to stay inside the memory limit.
+        MACHINE_LEARNING_WORKERS: "1"
+        MACHINE_LEARNING_MODEL_TTL: "60"
+        MACHINE_LEARNING_MODEL_ARENA: "false"
+      volumes:
+        - immich-model-cache:/cache
+      healthcheck:
+        start_period: 300s
+      deploy:
+        resources:
+          limits: {cpus: "2", memory: 2G}
+    immich:
+      # Immich v3.4.2 (latest release), official GHCR image; pinned by manifest digest.
+      image: ghcr.io/immich-app/immich-server@sha256:fc880c1bf665b4aab1e74c15e56ab871225989cd546536e6b77e771869af06bd
+      # The image's entrypoint is "bash -c", so this string is the script. Wait for the database
+      # and Redis (nothing orders the start-up), then run upstream's start.sh.
+      command:
+        - |
+          export REDIS_HOSTNAME="$$REDIS_HOST"
+          until (echo > "/dev/tcp/$$DB_HOSTNAME/$$DB_PORT") 2>/dev/null; do echo "waiting for postgres"; sleep 3; done
+          until (echo > "/dev/tcp/$$REDIS_HOST/$$REDIS_PORT") 2>/dev/null; do echo "waiting for redis"; sleep 3; done
+          exec start.sh
+      ports: ["2283"]
+      environment:
+        DB_HOSTNAME: immich-postgres
+        DB_PORT: "5432"
+        DB_USERNAME: postgres
+        DB_PASSWORD: ${DB_PASSWORD}
+        DB_DATABASE_NAME: immich
+        REDIS_HOST: ${REDIS_HOST}
+        REDIS_PORT: ${REDIS_PORT}
+        REDIS_PASSWORD: ${REDIS_PASSWORD}
+        # Berth's ingress reaches the app from private node addresses; trust their X-Forwarded-For
+        # (Immich accepts only IPs and ranges here, not names such as uniquelocal).
+        IMMICH_TRUSTED_PROXIES: "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
+      volumes:
+        - immich-upload:/data
+      healthcheck:
+        # First start migrates the database.
+        start_period: 600s
+      deploy:
+        resources:
+          limits: {cpus: "2", memory: 2G}
+  volumes:
+    immich-pgdata: {}
+    immich-model-cache: {}
+    immich-upload: {}

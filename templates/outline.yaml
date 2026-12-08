@@ -1,0 +1,126 @@
+id: outline
+name: Outline
+icon: outline
+website: https://www.getoutline.com
+description:
+  en: Team knowledge base and wiki with real-time collaborative editing. Documents live in Berth-managed PostgreSQL, attachments on a volume. Outline has no password login, so sign-in does not work until you fill in an OpenID Connect provider (client ID and secret, and the authorization, token and userinfo URLs from your provider such as Keycloak, Authentik, Pocket ID or Google); register https://<your public address>/auth/oidc.callback as the redirect URI. The first person to sign in creates the workspace. Without these variables the app starts but nobody can sign in.
+  zh: 团队知识库和 Wiki，支持多人实时协作编辑。文档保存在 Berth 托管的 PostgreSQL 中，附件保存在数据卷中。Outline 没有密码登录，所以必须先填写 OpenID Connect 提供方（客户端 ID 与密钥，以及提供方的授权、令牌和用户信息地址，例如 Keycloak、Authentik、Pocket ID 或 Google），并把 https://<你的公网地址>/auth/oidc.callback 登记为回调地址，否则无人能登录。第一个登录的人会创建工作区。
+databases:
+  - name: outline-postgres
+    kind: postgres
+    env_prefix: PG
+    # Migrations take a session advisory lock on a pinned connection.
+    pool_mode: session
+    link_to: [outline]
+  - name: outline-redis
+    kind: redis
+    env_prefix: REDIS
+    link_to: [outline]
+rollouts:
+  outline:
+    # Migrations run at start and attachments live on one volume: never run two versions at once.
+    strategy: recreate
+    health_path: /_health
+variables:
+  - key: SECRET_KEY
+    generate: secret
+    description:
+      en: Encrypts data at rest and signs sessions (64 hex characters). Must stay fixed, otherwise everyone is signed out and stored secrets become unreadable.
+      zh: 加密存储数据并签发会话（64 位十六进制）。必须固定，否则所有人会被登出，已保存的密文无法解密。
+  - key: UTILS_SECRET
+    generate: secret
+    description:
+      en: Authenticates Outline's internal scheduled jobs. Keep it fixed.
+      zh: 用于校验 Outline 内部定时任务的请求，请保持固定。
+  - key: URL
+    default: ""
+    description:
+      en: Public HTTPS address of this Outline, used in links and the sign-in redirect. Leave empty to use the address Berth assigns; set it when you add your own domain.
+      zh: Outline 的公网 HTTPS 地址，用于链接和登录回调。留空则使用 Berth 分配的地址；绑定自有域名后在此填写。
+  - key: OIDC_CLIENT_ID
+    default: ""
+    description:
+      en: Client ID from your OpenID Connect provider. Sign-in is only offered once the client ID, secret and the three URLs are all set.
+      zh: OpenID Connect 提供方的客户端 ID。客户端 ID、密钥和三个地址都填写后才会出现登录入口。
+  - key: OIDC_CLIENT_SECRET
+    default: ""
+    description:
+      en: Client secret from your OpenID Connect provider.
+      zh: OpenID Connect 提供方的客户端密钥。
+  - key: OIDC_AUTH_URI
+    default: ""
+    description:
+      en: The provider's authorization endpoint URL.
+      zh: 提供方的授权端点地址。
+  - key: OIDC_TOKEN_URI
+    default: ""
+    description:
+      en: The provider's token endpoint URL.
+      zh: 提供方的令牌端点地址。
+  - key: OIDC_USERINFO_URI
+    default: ""
+    description:
+      en: The provider's userinfo endpoint URL.
+      zh: 提供方的用户信息端点地址。
+  - key: OIDC_DISPLAY_NAME
+    default: "OpenID Connect"
+    description:
+      en: Label of the sign-in button.
+      zh: 登录按钮上显示的名称。
+compose: |
+  services:
+    outline:
+      # Outline 1.13.0, official image; pinned by manifest digest.
+      image: outlinewiki/outline@sha256:4583bb244dbb4464d8a632c75044d3b2f9fe44382b6a4b84d97995f473b823e4
+      # Managed databases do not resolve until they have started, and Outline exits on its
+      # first failed connection: wait for both here. An empty URL falls back to Berth's address.
+      command:
+        - bash
+        - -c
+        - |
+          export URL="$${URL:-$$BERTH_PUBLIC_URL}"
+          for hp in "$$PG_HOST:$$PG_PORT" "$$REDIS_HOST:$$REDIS_PORT"; do
+            until (exec 3<>"/dev/tcp/$${hp%:*}/$${hp##*:}") 2>/dev/null; do sleep 2; done
+          done
+          exec node build/server/index.js
+      ports: ["3000"]
+      environment:
+        URL: ${URL}
+        PORT: "3000"
+        SECRET_KEY: ${SECRET_KEY}
+        UTILS_SECRET: ${UTILS_SECRET}
+        DATABASE_URL: ${PG_URL}
+        PG_HOST: ${PG_HOST}
+        PG_PORT: ${PG_PORT}
+        PG_PASSWORD: ${PG_PASSWORD}
+        PGSSLMODE: disable
+        REDIS_URL: ${REDIS_URL}
+        REDIS_HOST: ${REDIS_HOST}
+        REDIS_PORT: ${REDIS_PORT}
+        REDIS_PASSWORD: ${REDIS_PASSWORD}
+        FILE_STORAGE: local
+        FILE_STORAGE_LOCAL_ROOT_DIR: /var/lib/outline/data
+        # Outline's own default is 1 MB, too small for any real attachment; 250 MB is the documented sample value.
+        FILE_STORAGE_UPLOAD_MAX_SIZE: "262144000"
+        WEB_CONCURRENCY: "1"
+        # TLS ends at Berth's ingress (one proxy hop); the health probe is plain http.
+        FORCE_HTTPS: "false"
+        PROXY_HEADERS_TRUSTED: "true"
+        PROXY_MAX_IPS_COUNT: "1"
+        ENABLE_UPDATES: "false"
+        OIDC_CLIENT_ID: ${OIDC_CLIENT_ID}
+        OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET}
+        OIDC_AUTH_URI: ${OIDC_AUTH_URI}
+        OIDC_TOKEN_URI: ${OIDC_TOKEN_URI}
+        OIDC_USERINFO_URI: ${OIDC_USERINFO_URI}
+        OIDC_DISPLAY_NAME: ${OIDC_DISPLAY_NAME}
+      volumes:
+        - outline-data:/var/lib/outline/data
+      healthcheck:
+        # First start runs all migrations.
+        start_period: 300s
+      deploy:
+        resources:
+          limits: {cpus: "1", memory: 1G}
+  volumes:
+    outline-data: {}

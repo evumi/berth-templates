@@ -1,0 +1,84 @@
+id: planka
+name: Planka
+icon: planka
+website: https://planka.app
+description:
+  en: Kanban boards for teams, with real-time updates. Data is in PostgreSQL managed by Berth and uploaded files (avatars, attachments, backgrounds) are on a volume. Sign in with the admin e-mail and the generated password (revealable in the variables page); create projects and invite users from the app.
+  zh: 面向团队的看板工具，支持实时更新。数据保存在 Berth 托管的 PostgreSQL 中，上传的文件（头像、附件、背景图）保存在数据卷。使用管理员邮箱和自动生成的密码登录（可在变量页面查看），然后在应用内创建项目并邀请成员。
+databases:
+  - name: planka-postgres
+    kind: postgres
+    env_prefix: PG
+    pool_mode: session
+    link_to: [planka]
+rollouts:
+  planka:
+    # Uploaded files live on one volume with a single writer: never run two copies.
+    strategy: recreate
+    health_path: /
+variables:
+  - key: BASE_URL
+    default: ""
+    description:
+      en: Public URL, e.g. https://planka.example.com. Leave empty to use the public URL assigned by Berth.
+      zh: 公开地址，例如 https://planka.example.com。留空时自动使用 Berth 分配的公网地址。
+  - key: SECRET_KEY
+    generate: secret
+    description:
+      en: Secret that signs login tokens; it stays the same across restarts.
+      zh: 用于签发登录令牌的密钥，重启后保持不变。
+  - key: DEFAULT_ADMIN_EMAIL
+    required: true
+    description:
+      en: E-mail address of the administrator account created on first start.
+      zh: 首次启动时创建的管理员账号的邮箱。
+  - key: DEFAULT_ADMIN_PASSWORD
+    generate: password
+    description:
+      en: Password of the administrator account (used on first start only; change it in the app afterwards).
+      zh: 管理员账号的密码（仅首次启动时使用，之后可在应用内修改）。
+  - key: DEFAULT_ADMIN_NAME
+    default: "Admin"
+    description:
+      en: Display name of the administrator.
+      zh: 管理员的显示名称。
+  - key: DEFAULT_ADMIN_USERNAME
+    default: "admin"
+    description:
+      en: Username of the administrator.
+      zh: 管理员的用户名。
+compose: |
+  services:
+    planka:
+      # PLANKA v2.3.1, official image; pinned by manifest digest.
+      image: ghcr.io/plankanban/planka@sha256:f767ab97b878265ea1fff826867718d6ffa95dac04cd979fb5db82489806fb51
+      # The database host does not resolve until the database has started and the app exits
+      # on the first failed connection, so wait for it. start.sh then runs migrations.
+      command:
+        - /bin/bash
+        - -c
+        - |
+          export BASE_URL="$${BASE_URL:-$$BERTH_PUBLIC_URL}"
+          until (exec 3<>"/dev/tcp/$$PG_HOST/$$PG_PORT") 2>/dev/null; do sleep 2; done
+          exec ./start.sh
+      ports: ["1337"]
+      environment:
+        BASE_URL: ${BASE_URL}
+        SECRET_KEY: ${SECRET_KEY}
+        DATABASE_URL: ${PG_URL}
+        PG_HOST: ${PG_HOST}
+        PG_PORT: ${PG_PORT}
+        PG_PASSWORD: ${PG_PASSWORD}
+        DEFAULT_ADMIN_EMAIL: ${DEFAULT_ADMIN_EMAIL}
+        DEFAULT_ADMIN_PASSWORD: ${DEFAULT_ADMIN_PASSWORD}
+        DEFAULT_ADMIN_NAME: ${DEFAULT_ADMIN_NAME}
+        DEFAULT_ADMIN_USERNAME: ${DEFAULT_ADMIN_USERNAME}
+        # Berth's ingress terminates TLS and forwards plain HTTP.
+        TRUST_PROXY: "true"
+      volumes:
+        - planka-data:/app/data
+      deploy:
+        resources:
+          limits: {cpus: "1", memory: 768M}
+  volumes:
+    planka-data: {}

@@ -1,0 +1,69 @@
+id: calcom
+name: Cal.com
+icon: calcom
+website: https://cal.com
+description:
+  en: Scheduling and booking pages (open source Calendly alternative). Data is in PostgreSQL managed by Berth. Open the public URL and create the first account on the setup page; it becomes the administrator. Outgoing e-mail (SMTP) and calendar integrations such as Google or Zoom need extra settings that are not part of this template. The first start takes a few minutes (it rewrites the built files for the public URL and runs database migrations).
+  zh: 日程安排与预约页面（开源的 Calendly 替代品）。数据保存在 Berth 托管的 PostgreSQL 中。打开公网地址，在初始化页面创建第一个账号，它将成为管理员。发送邮件（SMTP）以及 Google、Zoom 等日历集成需要额外配置，不包含在此模板内。首次启动需要几分钟（需要按公网地址改写前端文件并执行数据库迁移）。
+databases:
+  - name: calcom-postgres
+    kind: postgres
+    env_prefix: PG
+    pool_mode: session
+    link_to: [calcom]
+rollouts:
+  calcom:
+    # Start-up rewrites the built files and runs migrations: never two copies at once.
+    strategy: recreate
+variables:
+  - key: CALCOM_URL
+    default: ""
+    description:
+      en: Public URL, e.g. https://cal.example.com. Leave empty to use the public URL assigned by Berth. Changing it later makes the next start rewrite the built files again.
+      zh: 公开地址，例如 https://cal.example.com。留空时自动使用 Berth 分配的公网地址。之后修改会使下次启动重新改写前端文件。
+  - key: NEXTAUTH_SECRET
+    generate: secret
+    description:
+      en: Secret that signs login sessions; it stays the same across restarts.
+      zh: 用于签发登录会话的密钥，重启后保持不变。
+  - key: CALENDSO_ENCRYPTION_KEY
+    generate: base64
+    description:
+      en: Key that encrypts stored calendar credentials. Cal.com needs exactly 32 characters, so only the first 32 characters of this value are used. Changing it makes saved credentials unreadable.
+      zh: 用于加密已保存日历凭据的密钥。Cal.com 要求恰好 32 个字符，因此只使用该值的前 32 个字符。修改后已保存的凭据将无法解密。
+compose: |
+  services:
+    calcom:
+      # Cal.com v6.2.0, official image; pinned by manifest digest.
+      image: calcom/cal.com@sha256:ace3bb1219fb7306585ab9f4d94d41af7ee064c343db0498173436bbe857bd49
+      # The image bakes http://localhost:3000 into the built files and start.sh swaps it for
+      # NEXT_PUBLIC_WEBAPP_URL. The database host does not resolve until the database has
+      # started and start.sh does not fail hard on that, so wait for it before migrating.
+      command:
+        - /bin/bash
+        - -c
+        - |
+          export NEXT_PUBLIC_WEBAPP_URL="$${CALCOM_URL:-$$BERTH_PUBLIC_URL}"
+          export NEXTAUTH_URL="$$NEXT_PUBLIC_WEBAPP_URL"
+          export WEBAPP_URL="$$NEXT_PUBLIC_WEBAPP_URL"
+          export CALENDSO_ENCRYPTION_KEY="$${CALENDSO_ENCRYPTION_KEY:0:32}"
+          export DATABASE_HOST="$$PG_HOST:$$PG_PORT"
+          until (exec 3<>"/dev/tcp/$$PG_HOST/$$PG_PORT") 2>/dev/null; do sleep 2; done
+          exec /calcom/scripts/start.sh
+      ports: ["3000"]
+      environment:
+        CALCOM_URL: ${CALCOM_URL}
+        NEXTAUTH_SECRET: ${NEXTAUTH_SECRET}
+        CALENDSO_ENCRYPTION_KEY: ${CALENDSO_ENCRYPTION_KEY}
+        DATABASE_URL: ${PG_URL}
+        DATABASE_DIRECT_URL: ${PG_URL}
+        PG_HOST: ${PG_HOST}
+        PG_PORT: ${PG_PORT}
+        PG_PASSWORD: ${PG_PASSWORD}
+        CALCOM_TELEMETRY_DISABLED: "1"
+      healthcheck:
+        test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost:3000/auth/login"]
+        start_period: 300s
+      deploy:
+        resources:
+          limits: {cpus: "2", memory: 1536M}

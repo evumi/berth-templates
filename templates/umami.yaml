@@ -1,0 +1,48 @@
+id: umami
+name: Umami
+icon: umami
+website: https://umami.is
+description:
+  en: Simple, privacy-friendly web analytics. Websites, visitors and reports are stored in Berth-managed PostgreSQL. The first sign-in is the built-in account admin with password umami; change that password immediately under Settings, Profile, because anyone who knows it controls the site until then.
+  zh: 简洁、注重隐私的网站统计。网站、访客和报表数据保存在 Berth 托管的 PostgreSQL 中。首次登录使用内置账号 admin，密码为 umami；请立即在“设置 - 个人资料”中修改密码，修改之前任何知道它的人都能控制该站点。
+databases:
+  - name: umami-postgres
+    kind: postgres
+    env_prefix: DATABASE
+    # Prisma migrations and its connection handling expect session-affine connections.
+    pool_mode: session
+    link_to: [umami]
+rollouts:
+  umami:
+    # Schema migrations run at start: never run two versions at once.
+    strategy: recreate
+    health_path: /api/heartbeat
+variables:
+  - key: APP_SECRET
+    generate: secret
+    description:
+      en: Signs login tokens and hashes visitor identifiers. Keep it fixed, otherwise everyone is signed out and visitor identifiers change.
+      zh: 用于签发登录令牌并对访客标识做哈希。请保持固定，否则所有人会被登出，访客标识也会改变。
+compose: |
+  services:
+    umami:
+      # Umami 3.5.1 (latest release, 2026-12-02), official GHCR image.
+      image: ghcr.io/umami-software/umami@sha256:3a7d6bc4a873db874c0674fd38cddb2507d416dc7beccacd19e2d196d02222a0
+      # The database starts at the same moment and its check fails fast, so wait for the port first.
+      command:
+        - sh
+        - -c
+        - |
+          until nc -z "$$DATABASE_HOST" "$$DATABASE_PORT"; do sleep 2; done
+          exec sh scripts/start-docker.sh
+      ports: ["3000"]
+      environment:
+        DATABASE_TYPE: postgresql
+        DATABASE_URL: ${DATABASE_URL}
+        DATABASE_HOST: ${DATABASE_HOST}
+        DATABASE_PORT: ${DATABASE_PORT}
+        APP_SECRET: ${APP_SECRET}
+        DISABLE_TELEMETRY: "1"
+      deploy:
+        resources:
+          limits: {cpus: "1", memory: 1G}

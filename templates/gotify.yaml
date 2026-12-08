@@ -1,0 +1,50 @@
+id: gotify
+name: Gotify
+icon: gotify
+website: https://gotify.net
+description:
+  en: Self-hosted push notification server with a web app, a REST API and a live WebSocket stream. Messages, users and application tokens live in SQLite on a volume. Sign in with the user name and password in the variables (the account is created on first start), then create an application to get a token for pushing messages. Public registration is off.
+  zh: 自托管的推送通知服务，提供网页端、REST API 和实时 WebSocket 消息流。消息、用户和应用令牌保存在存储卷上的 SQLite 中。首次启动时按变量中的用户名和密码创建管理员，登录后创建应用即可获得推送令牌。默认关闭公开注册。
+rollouts:
+  gotify:
+    # SQLite with a single writer: never run two copies.
+    strategy: recreate
+    health_path: /health
+variables:
+  - key: GOTIFY_DEFAULTUSER_NAME
+    default: "admin"
+    description:
+      en: User name of the administrator created on first start. Changing it later does not rename the account.
+      zh: 首次启动时创建的管理员用户名。之后修改此变量不会重命名已有账号。
+  - key: GOTIFY_DEFAULTUSER_PASS
+    generate: password
+    description:
+      en: Password of the administrator. It is only applied when the database is created; change it later in the web app.
+      zh: 管理员密码。只在首次创建数据库时生效，之后请在网页端修改。
+  - key: GOTIFY_REGISTRATION
+    default: "false"
+    description:
+      en: Whether anyone may register a user (true or false).
+      zh: 是否允许任何人注册用户（true 或 false）。
+compose: |
+  services:
+    gotify:
+      # Gotify v3.2.0, official image; pinned by manifest digest.
+      image: gotify/server@sha256:0d136716127ca81f2ffd451b9aaf98c3e9e335e50c0c16d5a49180b5a40468eb
+      ports: ["80"]
+      environment:
+        GOTIFY_DEFAULTUSER_NAME: ${GOTIFY_DEFAULTUSER_NAME}
+        GOTIFY_DEFAULTUSER_PASS: ${GOTIFY_DEFAULTUSER_PASS}
+        GOTIFY_REGISTRATION: "${GOTIFY_REGISTRATION}"
+        # Berth's ingress appends the real client address to X-Forwarded-For; trust its network.
+        GOTIFY_SERVER_TRUSTEDPROXIES: "10.0.0.0/8"
+        # The public URL is always https.
+        GOTIFY_SERVER_SECURECOOKIE: "true"
+      volumes:
+        # The image runs as root and keeps gotify.db, uploaded images and plugins under /app/data.
+        - gotify-data:/app/data
+      deploy:
+        resources:
+          limits: {cpus: "0.5", memory: 256M}
+  volumes:
+    gotify-data: {}

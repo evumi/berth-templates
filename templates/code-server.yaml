@@ -1,0 +1,47 @@
+id: code-server
+name: code-server
+icon: code-server
+website: https://github.com/coder/code-server
+description:
+  en: >-
+    VS Code in the browser, with an editor, extensions and a terminal that runs inside the container.
+    Everything under the home directory (/home/coder: your projects, settings, installed extensions and
+    shell history) lives on a volume and survives restarts and updates; anything installed outside it,
+    such as apt packages, is lost when the container is replaced. Sign in at the public address with the
+    PASSWORD variable (members and owners can reveal it in the variables). Anyone with the password gets a
+    shell as the coder user, so treat it like an SSH login.
+  zh: >-
+    浏览器里的 VS Code，带编辑器、扩展市场和运行在容器内的终端。
+    主目录 /home/coder（项目文件、设置、已安装的扩展和 shell 历史）保存在存储卷里，重启和更新后仍在；
+    装在主目录之外的内容（例如 apt 安装的软件包）会在容器被替换时丢失。
+    使用 PASSWORD 变量里的密码在公网地址登录（成员和所有者可在变量页查看）。
+    拿到密码的人就拥有 coder 用户的终端，请像对待 SSH 登录一样保管。
+rollouts:
+  code-server:
+    # The home directory is one volume: never run two copies.
+    strategy: recreate
+    health_path: /healthz
+variables:
+  - key: PASSWORD
+    generate: password
+    description:
+      en: Login password for the editor. It stays the same across restarts; changing it here and redeploying changes the login.
+      zh: 编辑器的登录密码，重启后保持不变；在这里修改并重新部署即可更换登录密码。
+compose: |
+  services:
+    code-server:
+      # code-server 4.149.0, official image (Debian based, runs as coder, uid 1000); pinned by manifest digest.
+      image: codercom/code-server@sha256:4734ff6abeed138471e888e4214acd2f5ccb9ebeb75720554d6b02cc7b9bb29b
+      ports: ["8080"]
+      environment:
+        PASSWORD: ${PASSWORD}
+        # The image's entrypoint already binds 0.0.0.0:8080 and opens /home/coder.
+        DISABLE_TELEMETRY: "true"
+      volumes:
+        # Mounted where the image already has a coder-owned directory, so the volume is writable by uid 1000.
+        - code-server-home:/home/coder
+      deploy:
+        resources:
+          limits: {cpus: "1", memory: 1G}
+  volumes:
+    code-server-home: {}

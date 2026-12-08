@@ -1,0 +1,51 @@
+id: photoprism
+name: PhotoPrism
+icon: photoprism
+website: https://www.photoprism.app
+description:
+  en: "Photo library with automatic indexing, search and maps. The index is a SQLite database inside the storage volume (PhotoPrism refuses MySQL 8.4, the only MySQL-family database Berth manages), so this suits small libraries; originals and the storage folder (database, thumbnails, sidecars, settings) are on volumes. Sign in as admin with the generated password (variable PHOTOPRISM_ADMIN_PASSWORD). Berth has no host folders: add photos with Upload in the web UI (they go into the originals volume and are indexed), or WebDAV on the same address."
+  zh: "带自动索引、搜索和地图的照片库。索引是存储卷里的 SQLite 数据库（PhotoPrism 不接受 Berth 托管的 MySQL 8.4），适合小型照片库；原图和存储目录（数据库、缩略图、附属文件、设置）放在数据卷上。使用 admin 账户和生成的密码（变量 PHOTOPRISM_ADMIN_PASSWORD）登录。Berth 不支持宿主机目录，请用网页里的上传功能添加照片（会写入原图卷并自动建立索引），也可通过同一地址的 WebDAV 上传。"
+rollouts:
+  photoprism:
+    # Originals and sidecar files on volumes, single writer: never run two copies.
+    strategy: recreate
+    health_path: /api/v1/status
+variables:
+  - key: PHOTOPRISM_SITE_URL
+    required: true
+    description:
+      en: Public HTTPS address of this service with a trailing slash, for example https://photos.example.com/ (or the domain Berth assigns).
+      zh: 本服务的公网 HTTPS 地址，末尾带斜杠，例如 https://photos.example.com/（或 Berth 分配的域名）。
+  - key: PHOTOPRISM_ADMIN_PASSWORD
+    generate: password
+    description:
+      en: Password of the admin account (user name admin). Only used to create the account on first start; change it later in the web UI.
+      zh: admin 账户的密码（用户名 admin）。仅在首次启动创建账户时使用，之后请在网页中修改。
+compose: |
+  services:
+    photoprism:
+      # PhotoPrism 261029 (build 2026-10-29), official image; pinned by manifest digest.
+      image: photoprism/photoprism@sha256:9409cf8e5a6ebcbe3170d14537556cbc20997aaa307096d6eeedbfc5eeef6719
+      ports: ["2342"]
+      environment:
+        PHOTOPRISM_SITE_URL: ${PHOTOPRISM_SITE_URL}
+        PHOTOPRISM_ADMIN_USER: admin
+        PHOTOPRISM_ADMIN_PASSWORD: ${PHOTOPRISM_ADMIN_PASSWORD}
+        # Berth's ingress terminates TLS; the app serves plain HTTP behind it.
+        PHOTOPRISM_DISABLE_TLS: "true"
+        PHOTOPRISM_DEFAULT_TLS: "false"
+        # Small-library mode: SQLite inside the storage volume (PhotoPrism 261029 refuses MySQL 8.4
+        # at start with "MySQL v8.4.13 is not supported"; it expects MariaDB).
+        PHOTOPRISM_DATABASE_DRIVER: sqlite
+        # The init script starts as root, chowns the volumes and drops to this user.
+        PHOTOPRISM_UID: "1000"
+        PHOTOPRISM_GID: "1000"
+      volumes:
+        - photoprism-originals:/photoprism/originals
+        - photoprism-storage:/photoprism/storage
+      deploy:
+        resources:
+          limits: {cpus: "2", memory: 2G}
+  volumes:
+    photoprism-originals: {}
+    photoprism-storage: {}

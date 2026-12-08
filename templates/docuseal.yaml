@@ -1,0 +1,48 @@
+id: docuseal
+name: DocuSeal
+icon: docuseal
+website: https://www.docuseal.com
+description:
+  en: Open-source document signing. Build fillable PDF templates, send them for e-signature and keep the signed copies. Documents are stored on a volume and everything else in a Berth-managed PostgreSQL database. The first visit shows a setup form; the account you create there becomes the administrator, so do it right after deploying. E-mail delivery is not configured (set SMTP in the DocuSeal settings page to send invitations); signing links can still be copied by hand.
+  zh: 开源电子签约，可制作可填写的 PDF 模板，发送签署并保存已签文件。文档保存在数据卷中，其余数据在 Berth 托管的 PostgreSQL 里。首次访问会出现初始化表单，在此创建的账号即管理员，部署后请立即创建。未预设邮件发送（需在 DocuSeal 设置页填写 SMTP 才能发邀请邮件），仍可手动复制签署链接。
+databases:
+  - name: docuseal-postgres
+    kind: postgres
+    env_prefix: PG
+    # Rails uses prepared statements, which a transaction pool breaks.
+    pool_mode: session
+    link_to: [docuseal]
+rollouts:
+  docuseal:
+    # Uploaded documents sit on one volume: never run two copies.
+    strategy: recreate
+    health_path: /up
+variables:
+  - key: SECRET_KEY_BASE
+    generate: secret
+    description:
+      en: Signs sessions and derives the key that encrypts stored secrets. It must stay fixed.
+      zh: 用于签名会话并派生存储机密的加密密钥，必须保持固定。
+compose: |
+  services:
+    docuseal:
+      # DocuSeal 3.4.2 (latest stable release, 2026-12-07), official Docker Hub image.
+      image: docuseal/docuseal@sha256:584721be5dc8ca58cbb91213d0e1f8e80ac661593fc3f33f0796d9f00f6425bd
+      # The database host does not resolve until it has started, and Rails exits on the first failure: wait for it.
+      command: ["/bin/sh", "-c", 'until nc -z "$$PG_HOST" "$$PG_PORT"; do sleep 2; done; exec /app/bin/bundle exec puma -C /app/config/puma.rb --dir /app']
+      ports: ["3000"]
+      environment:
+        PG_HOST: ${PG_HOST}
+        PG_PORT: ${PG_PORT}
+        PG_PASSWORD: ${PG_PASSWORD}
+        DATABASE_URL: ${PG_URL}
+        SECRET_KEY_BASE: ${SECRET_KEY_BASE}
+        # Berth terminates TLS: treat requests as https, set Secure cookies and https links.
+        FORCE_SSL: "true"
+      volumes:
+        - docuseal-data:/data/docuseal
+      deploy:
+        resources:
+          limits: {cpus: "1", memory: 1G}
+  volumes:
+    docuseal-data: {}

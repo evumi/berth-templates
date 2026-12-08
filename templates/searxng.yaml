@@ -1,0 +1,46 @@
+id: searxng
+name: SearXNG
+icon: searxng
+website: https://docs.searxng.org
+description:
+  en: Privacy-respecting metasearch engine that queries many search engines for you and shows combined results without tracking. Settings live in settings.yml on the config volume (edit it from the service terminal; the JSON output format is off by default). No account is needed, just open the public address. There is no Redis or Valkey, so the bot limiter is off and anyone who can reach the address can search through your server and its IP, so put it behind access control before sharing it. Search engines may rate-limit or block a server's IP, so some engines can return no results.
+  zh: 注重隐私的元搜索引擎，替你查询多个搜索引擎并合并展示结果，不做追踪。设置保存在配置数据卷的 settings.yml 中（可在服务终端里编辑，默认不开启 JSON 输出格式）。无需账号，直接打开公网地址即可使用。未配置 Redis 或 Valkey，因此机器人限流器处于关闭状态，任何能访问该地址的人都可以借你的服务器和 IP 搜索，对外分享前请先加上访问控制。搜索引擎可能对服务器 IP 限速或屏蔽，部分引擎可能没有结果。
+rollouts:
+  searxng:
+    # settings.yml on one volume, written at first start: never run two copies.
+    strategy: recreate
+    health_path: /healthz
+variables:
+  - key: SEARXNG_SECRET
+    generate: secret
+    description:
+      en: Secret key that signs result proxy links and cookies. Keep it fixed, since changing it only invalidates saved preference links.
+      zh: 用于签名结果代理链接和 Cookie 的密钥。请保持不变，更换只会让已保存的偏好链接失效。
+  - key: SEARXNG_CONTACT_URL
+    required: true
+    description:
+      en: Contact address of the operator, a URL or mailto:you@example.com. It is sent in the user agent to Wikipedia, Wikidata and OpenStreetMap, whose engines do not load without it.
+      zh: 运营者的联系方式，网址或 mailto:you@example.com。它会通过 User-Agent 发送给 Wikipedia、Wikidata 和 OpenStreetMap，没有它这几个引擎无法加载。
+compose: |
+  services:
+    searxng:
+      # SearXNG 2026.12.6-410179429 (latest on 2026-12-06), official image; pinned by manifest digest.
+      # Its entrypoint ignores any command and the public address is detected from the request
+      # headers, so there is no wrapper.
+      image: searxng/searxng@sha256:649ac027b32c7175cd21f7dfb52d2aac208a4366d8fdb5df9861320b8c377581
+      ports: ["8080"]
+      environment:
+        SEARXNG_SECRET: ${SEARXNG_SECRET}
+        SEARXNG_CONTACT_URL: ${SEARXNG_CONTACT_URL}
+        # Berth refuses volumes under /etc, so the config directory is moved onto the volume: the
+        # entrypoint fills it with a default settings.yml on first start (the first variable) and
+        # SearXNG itself reads the file named by the second.
+        __SEARXNG_CONFIG_PATH: /srv/searxng-config
+        SEARXNG_SETTINGS_PATH: /srv/searxng-config/settings.yml
+      volumes:
+        - searxng-config:/srv/searxng-config
+      deploy:
+        resources:
+          limits: {cpus: "1", memory: 512M}
+  volumes:
+    searxng-config: {}

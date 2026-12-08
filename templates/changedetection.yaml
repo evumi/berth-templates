@@ -1,0 +1,52 @@
+id: changedetection
+name: changedetection.io
+icon: changedetection
+website: https://github.com/dgtlmoon/changedetection.io
+description:
+  en: Website change monitor with alerts. Watches, history and settings are stored in a data volume. Sign in with the password shown in the variable ADMIN_PASSWORD (there is no user name); your API key is under Settings, API. Pages are fetched with plain HTTP requests, so pages that need JavaScript to render are not supported (that needs a separate browser container, which this template leaves out).
+  zh: 网页变化监控与提醒工具。监控项、历史记录和设置保存在数据卷中。用变量 ADMIN_PASSWORD 中的密码登录（没有用户名），API 密钥在 设置 / API 里。页面通过普通 HTTP 请求抓取，因此依赖 JavaScript 渲染的页面不受支持（那需要单独的浏览器容器，本模板未包含）。
+rollouts:
+  changedetection:
+    # One datastore with a single writer: never run two copies.
+    strategy: recreate
+    health_path: /login
+variables:
+  - key: ADMIN_PASSWORD
+    generate: password
+    description:
+      en: Password for the web interface. It is applied at every start (SALTED_PASS), so changing it here and redeploying changes it; a password set in the settings page is ignored while this is set.
+      zh: Web 界面的登录密码。每次启动都会生效（SALTED_PASS），在这里修改并重新部署即可更换；只要此变量存在，设置页里设的密码会被忽略。
+  - key: BASE_URL
+    default: ""
+    description:
+      en: Public URL used in notification links, e.g. https://watch.example.com. Leave empty to use the public URL assigned by Berth.
+      zh: 通知里使用的公开地址，例如 https://watch.example.com。留空时自动使用 Berth 分配的公网地址。
+compose: |
+  services:
+    changedetection:
+      # changedetection.io 0.71.1, official image; pinned by manifest digest.
+      image: ghcr.io/dgtlmoon/changedetection.io@sha256:abac7e59b7dd891e25b4f9aba264335fc382c4bfd0fea57c33b0aca336784351
+      # The app takes a ready-made salted PBKDF2 hash in SALTED_PASS, so derive it from the
+      # plain password at start (a new random salt each time is fine: the salt travels in
+      # the hash). The password reaches Python through the environment, never argv.
+      command:
+        - /bin/sh
+        - -c
+        - |
+          export BASE_URL="$${BASE_URL:-$$BERTH_PUBLIC_URL}"
+          SALTED_PASS="$$(python -c 'import os,hashlib,base64;s=os.urandom(32);print(base64.b64encode(s+hashlib.pbkdf2_hmac("sha256",os.environ["ADMIN_PASSWORD"].encode(),s,100000)).decode())')" || exit 1
+          export SALTED_PASS
+          exec python ./changedetection.py -d /datastore
+      ports: ["5000"]
+      environment:
+        ADMIN_PASSWORD: ${ADMIN_PASSWORD}
+        BASE_URL: ${BASE_URL}
+        # Honour X-Forwarded-Proto/Host from Berth's ingress so links are https.
+        USE_X_SETTINGS: "1"
+      volumes:
+        - changedetection-data:/datastore
+      deploy:
+        resources:
+          limits: {cpus: "1", memory: 512M}
+  volumes:
+    changedetection-data: {}

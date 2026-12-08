@@ -1,0 +1,47 @@
+id: ntfy
+name: ntfy
+icon: ntfy
+website: https://ntfy.sh
+description:
+  en: Simple HTTP-based push notification server. Publish with a plain PUT or POST to any topic and subscribe from the web app, the phone apps or the API. The message cache and user database live on a volume. Access is open by default, as upstream ships it - anyone who knows a topic name can publish to and read it. To lock it down set NTFY_AUTH_DEFAULT_ACCESS to deny-all, then create users in the service terminal with "ntfy user add --role=admin NAME" and "ntfy access".
+  zh: 基于 HTTP 的简单推送通知服务。向任意主题发送 PUT 或 POST 请求即可发布，可通过网页、手机 App 或 API 订阅。消息缓存和用户数据库保存在存储卷中。默认与上游一致，完全开放：任何知道主题名的人都能发布和读取。如需锁定，将 NTFY_AUTH_DEFAULT_ACCESS 设为 deny-all，再在服务终端里执行 "ntfy user add --role=admin 用户名" 和 "ntfy access" 创建用户并授权。
+rollouts:
+  ntfy:
+    # The cache and user databases are SQLite files with a single writer: never run two copies.
+    strategy: recreate
+    health_path: /v1/health
+variables:
+  - key: NTFY_BASE_URL
+    required: true
+    description:
+      en: Public HTTPS address of this service (the domain Berth assigns or yours), without a trailing slash. ntfy needs it for attachments, e-mail and iOS push links.
+      zh: 本服务的公网 HTTPS 地址（Berth 分配的域名或自定义域名），末尾不要加斜杠。附件、邮件和 iOS 推送链接都依赖它。
+  - key: NTFY_AUTH_DEFAULT_ACCESS
+    default: "read-write"
+    description:
+      en: Default access for anonymous visitors - read-write (open, upstream default), read-only, write-only or deny-all. Use deny-all together with user accounts to make the server private.
+      zh: 匿名访问者的默认权限：read-write（开放，上游默认）、read-only、write-only 或 deny-all。要让服务私有，请设为 deny-all 并创建用户账号。
+compose: |
+  services:
+    ntfy:
+      # ntfy v2.38.3, official image; pinned by manifest digest.
+      image: binwiederhier/ntfy@sha256:874299b207a9815e7a0cf551b3a094241db7604fa2d274bbd86f569154b6ea51
+      # The entrypoint is the ntfy binary, so `command` only supplies the subcommand.
+      command: ["serve"]
+      ports: ["80"]
+      environment:
+        NTFY_BASE_URL: ${NTFY_BASE_URL}
+        NTFY_LISTEN_HTTP: ":80"
+        # Berth's ingress terminates TLS; trust its X-Forwarded-For for client IPs and rate limits.
+        NTFY_BEHIND_PROXY: "true"
+        NTFY_CACHE_FILE: /var/lib/ntfy/cache.db
+        NTFY_AUTH_FILE: /var/lib/ntfy/user.db
+        NTFY_AUTH_DEFAULT_ACCESS: ${NTFY_AUTH_DEFAULT_ACCESS}
+        NTFY_ATTACHMENT_CACHE_DIR: /var/lib/ntfy/attachments
+      volumes:
+        - ntfy-data:/var/lib/ntfy
+      deploy:
+        resources:
+          limits: {cpus: "0.5", memory: 256M}
+  volumes:
+    ntfy-data: {}

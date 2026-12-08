@@ -1,0 +1,62 @@
+id: matomo
+name: Matomo
+icon: matomo
+website: https://matomo.org
+description:
+  en: Matomo web analytics. Reports and settings live in a Berth-managed MySQL database; the application files, config.ini.php and plugins are on a volume. Open the public address and follow the installer; the database step is already filled in, so you only create the super user and add your first website. Archiving runs from the browser (Matomo's default), not from cron, so reports refresh when someone opens them; scheduled reports and e-mail need an SMTP server and a cron job that this template does not provide.
+  zh: Matomo 网站分析。报表和设置保存在 Berth 托管的 MySQL 中；程序文件、config.ini.php 和插件保存在数据卷上。打开公网地址按安装向导操作；数据库步骤已自动填好，只需创建超级用户并添加第一个网站。归档使用 Matomo 默认的浏览器触发方式，没有 cron，因此报表在有人打开时才会刷新；定时报表和邮件需要自行配置 SMTP 与 cron，本模板不提供。
+databases:
+  - name: matomo-mysql
+    kind: mysql
+    # The image reads MATOMO_DATABASE_HOST/_PASSWORD; user and name are mapped below.
+    env_prefix: MATOMO_DATABASE
+    link_to: [matomo]
+rollouts:
+  matomo:
+    # The web root with config.ini.php is one volume with a single writer: never run two copies.
+    strategy: recreate
+    # A static file: Berth's probe sends the node address as Host, which Matomo's PHP pages reject,
+    # and the tracker answers 503 until the installer has run.
+    health_path: /robots.txt
+compose: |
+  services:
+    matomo:
+      # Matomo 6.0.0, official Apache image (PHP 8.4); pinned by manifest digest.
+      image: matomo@sha256:c910520f0006f49d7e7679dfcd22f9e593b237c0a3761a7a6dbb20ed6b710e3b
+      # The database host name does not resolve until it is up, so wait first. The image's entrypoint
+      # copies Matomo into the volume on first start; run it once, then write the proxy settings
+      # to config/common.config.ini.php (read before config.ini.php, which the installer owns).
+      command:
+        - sh
+        - -c
+        - |
+          until php -r 'exit(@fsockopen(getenv("MATOMO_DATABASE_HOST"), (int)getenv("MATOMO_DATABASE_PORT")) ? 0 : 1);'; do sleep 2; done
+          /entrypoint.sh true
+          cat > config/common.config.ini.php <<'INI'
+          ; written by the Berth template on every start
+          [General]
+          assume_secure_protocol = 1
+          force_ssl = 1
+          proxy_client_headers[] = HTTP_X_FORWARDED_FOR
+          proxy_host_headers[] = HTTP_X_FORWARDED_HOST
+          proxy_ip_read_last_in_list = 1
+          INI
+          chown www-data:www-data config/common.config.ini.php
+          exec /entrypoint.sh apache2-foreground
+      ports: ["80"]
+      environment:
+        MATOMO_DATABASE_HOST: ${MATOMO_DATABASE_HOST}
+        MATOMO_DATABASE_PORT: ${MATOMO_DATABASE_PORT}
+        MATOMO_DATABASE_PASSWORD: ${MATOMO_DATABASE_PASSWORD}
+        MATOMO_DATABASE_USERNAME: ${MATOMO_DATABASE_USER}
+        MATOMO_DATABASE_DBNAME: ${MATOMO_DATABASE_NAME}
+      volumes:
+        - matomo-html:/var/www/html
+      healthcheck:
+        # First start copies Matomo into the volume.
+        start_period: 300s
+      deploy:
+        resources:
+          limits: {cpus: "1", memory: 768M}
+  volumes:
+    matomo-html: {}

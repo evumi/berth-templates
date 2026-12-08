@@ -1,0 +1,80 @@
+id: infisical
+name: Infisical
+icon: infisical
+website: https://infisical.com
+description:
+  en: Open-source secrets manager for teams, with projects, environments, access control and audit logs. Everything is stored in a Berth-managed PostgreSQL database, with Redis for queues and caching. The first visit shows the admin sign-up page; the account created there becomes the instance administrator. Back up the encryption key, because without it the stored secrets cannot be decrypted. Without SMTP configured, emails such as sign-up verification codes are not sent.
+  zh: 面向团队的开源机密管理服务，支持项目、环境、访问控制和审计日志。所有数据保存在 Berth 托管的 PostgreSQL 中，Redis 用于队列和缓存。首次访问会进入管理员注册页，在那里创建的账号即为实例管理员。请备份加密密钥，丢失后已保存的机密将无法解密。未配置 SMTP 时不会发送注册验证码等邮件。
+databases:
+  - name: infisical-postgres
+    kind: postgres
+    env_prefix: PG
+    # Migrations take session-level locks and knex keeps connections open.
+    pool_mode: session
+    link_to: [infisical]
+  - name: infisical-redis
+    kind: redis
+    env_prefix: REDIS
+    link_to: [infisical]
+rollouts:
+  infisical:
+    # Migrations run at start, so two copies must never start together.
+    strategy: recreate
+    health_path: /api/status
+variables:
+  - key: ENCRYPTION_KEY
+    generate: base64
+    description:
+      en: Random 256-bit key (base64) that encrypts the stored secrets; this format needs Infisical v0.167.18 or later. Keep it fixed and keep a backup, because changing or losing it makes every secret unreadable.
+      zh: 加密已存机密的随机 256 位密钥（base64，需要 Infisical v0.167.18 或更高版本）。必须保持固定并做好备份，更换或丢失后所有机密都将无法读取。
+  - key: AUTH_SECRET
+    generate: base64
+    description:
+      en: Random 32-byte base64 value that signs login tokens. Keep it fixed, changing it signs everyone out.
+      zh: 用于签发登录令牌的随机 32 字节 base64 值。请保持不变，更换后所有人都会被登出。
+  - key: SITE_URL
+    default: ""
+    description:
+      en: Public URL, for example https://secrets.example.com. Leave empty to use the public URL assigned by Berth.
+      zh: 公网地址，例如 https://secrets.example.com。留空时自动使用 Berth 分配的公网地址。
+  - key: TELEMETRY_ENABLED
+    default: "false"
+    description:
+      en: Set to true to send anonymous usage telemetry to Infisical.
+      zh: 设为 true 则向 Infisical 发送匿名使用统计。
+compose: |
+  services:
+    infisical:
+      # Infisical v0.167.23 (latest release, 2026-12-04), official Docker Hub image; the standalone
+      # entrypoint runs the database migrations before the server starts.
+      image: infisical/infisical@sha256:5d6342838a2ffecc433d6c78c86ea7ca62ff0dab8d2fa26333bceee7ddaa5ad6
+      # Falls back to Berth's public URL, and waits for the managed databases (their hostnames do
+      # not resolve until they have started). The image has no nc, so node does the waiting.
+      command:
+        - /bin/sh
+        - -c
+        - |
+          export SITE_URL="$${SITE_URL:-$$BERTH_PUBLIC_URL}"
+          node -e 'const n=require("net");const w=(h,p)=>new Promise(r=>{const t=()=>{const s=n.connect(Number(p),h);s.on("connect",()=>{s.destroy();r()});s.on("error",()=>{s.destroy();setTimeout(t,2000)})};t()});Promise.all([w(process.env.PG_HOST,process.env.PG_PORT),w(process.env.REDIS_HOST,process.env.REDIS_PORT)]).then(()=>process.exit(0))'
+          exec ./standalone-entrypoint.sh
+      ports: ["8080"]
+      environment:
+        SITE_URL: ${SITE_URL}
+        ENCRYPTION_KEY: ${ENCRYPTION_KEY}
+        AUTH_SECRET: ${AUTH_SECRET}
+        DB_CONNECTION_URI: ${PG_URL}
+        REDIS_URL: ${REDIS_URL}
+        PG_HOST: ${PG_HOST}
+        PG_PORT: ${PG_PORT}
+        PG_PASSWORD: ${PG_PASSWORD}
+        REDIS_HOST: ${REDIS_HOST}
+        REDIS_PORT: ${REDIS_PORT}
+        REDIS_PASSWORD: ${REDIS_PASSWORD}
+        TELEMETRY_ENABLED: ${TELEMETRY_ENABLED}
+      healthcheck:
+        # Migrations on a fresh database take a while.
+        test: ["CMD", "wget", "-q", "-O", "-", "http://localhost:8080/api/status"]
+        start_period: 300s
+      deploy:
+        resources:
+          limits: {cpus: "1", memory: 2G}

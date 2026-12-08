@@ -1,0 +1,134 @@
+id: healthchecks
+name: Healthchecks
+icon: healthchecks
+website: https://healthchecks.io
+description:
+  en: Cron job and scheduled task monitoring. Each job pings a URL when it runs and you are alerted when a ping is late. Data lives in a Berth-managed PostgreSQL. Sign in with ADMIN_EMAIL and ADMIN_PASSWORD (the account is created on first start); public sign-up is closed. Alerts by e-mail do not work until you fill in the EMAIL_HOST variables (an SMTP server); other channels such as webhooks, Slack or Telegram work without them.
+  zh: 定时任务（cron）监控。每个任务运行时请求一个 ping 地址，ping 迟到时就会收到告警。数据保存在 Berth 托管的 PostgreSQL 中。首次启动时会创建管理员，用变量中的 ADMIN_EMAIL 和 ADMIN_PASSWORD 登录；默认关闭公开注册。在填写 EMAIL_HOST 等 SMTP 变量之前，邮件告警无法使用；Webhook、Slack、Telegram 等其他渠道不受影响。
+databases:
+  - name: healthchecks-postgres
+    kind: postgres
+    env_prefix: PG
+    pool_mode: session
+    link_to: [healthchecks]
+rollouts:
+  healthchecks:
+    # Migrations run at start and sendalerts must run in one copy only.
+    strategy: recreate
+    # Answers "OK" without authentication.
+    health_path: /api/v3/status/
+variables:
+  - key: ADMIN_EMAIL
+    required: true
+    description:
+      en: E-mail address of the administrator account created on first start; it is the login name.
+      zh: 首次启动时创建的管理员账号的邮箱，也是登录名。
+  - key: ADMIN_PASSWORD
+    generate: password
+    description:
+      en: Password of the administrator account. It is only applied when the account is created; change it later in the web UI.
+      zh: 管理员账号密码。只在创建账号时生效，之后请在网页里修改。
+  - key: SECRET_KEY
+    generate: secret
+    description:
+      en: Django secret key for sessions and signed links. Keep it stable.
+      zh: Django 密钥，用于会话和签名链接，请保持不变。
+  - key: SITE_ROOT
+    default: ""
+    description:
+      en: Public HTTPS address used in ping URLs and links, without a trailing slash. Leave empty to use the address Berth assigns.
+      zh: ping 地址和链接中使用的公网 HTTPS 地址，末尾不要加斜杠。留空则使用 Berth 分配的地址。
+  - key: REGISTRATION_OPEN
+    default: "False"
+    description:
+      en: Whether anyone may sign up for an account (True or False).
+      zh: 是否允许任何人注册账号（True 或 False）。
+  - key: DEFAULT_FROM_EMAIL
+    default: "healthchecks@example.org"
+    description:
+      en: Sender address of alert e-mails. Set it together with EMAIL_HOST.
+      zh: 告警邮件的发件人地址，需与 EMAIL_HOST 一起设置。
+  - key: EMAIL_HOST
+    default: ""
+    description:
+      en: SMTP server for alert and sign-in e-mails. Empty means no e-mail is sent.
+      zh: 发送告警和登录邮件的 SMTP 服务器。留空表示不发送邮件。
+  - key: EMAIL_PORT
+    default: "587"
+    description:
+      en: SMTP port.
+      zh: SMTP 端口。
+  - key: EMAIL_HOST_USER
+    default: ""
+    description:
+      en: SMTP user name.
+      zh: SMTP 用户名。
+  - key: EMAIL_HOST_PASSWORD
+    default: ""
+    description:
+      en: SMTP password.
+      zh: SMTP 密码。
+  - key: EMAIL_USE_TLS
+    default: "True"
+    description:
+      en: Use STARTTLS (True or False); for port 465 set EMAIL_USE_SSL instead.
+      zh: 是否使用 STARTTLS（True 或 False）；465 端口请改用 EMAIL_USE_SSL。
+  - key: EMAIL_USE_SSL
+    default: "False"
+    description:
+      en: Use implicit TLS (True or False).
+      zh: 是否使用隐式 TLS（True 或 False）。
+compose: |
+  services:
+    healthchecks:
+      # Healthchecks v5.0.3, official image; pinned by manifest digest.
+      image: healthchecks/healthchecks@sha256:5eb96eb72dc63ac24743f1c0fc4469931155329e05c9781a0809320de0ae479c
+      # The database host does not resolve until the database is up, so wait for it first.
+      # SITE_ROOT falls back to Berth's public URL. createsuperuser only fails (harmlessly) when
+      # the account already exists; its password appears only in this container's own process
+      # list. The image's own CMD is /opt/healthchecks/run.sh.
+      command:
+        - /bin/sh
+        - -c
+        - |
+          export SITE_ROOT="$${SITE_ROOT:-$$BERTH_PUBLIC_URL}"
+          until python -c 'import socket,os; socket.create_connection((os.environ["DB_HOST"], int(os.environ["DB_PORT"])), 3).close()'; do sleep 2; done
+          ./manage.py migrate
+          ./manage.py createsuperuser --email "$$ADMIN_EMAIL" --password "$$ADMIN_PASSWORD" || true
+          exec /opt/healthchecks/run.sh
+      ports: ["8000"]
+      environment:
+        DEBUG: "False"
+        # Two gunicorn workers are plenty for a monitoring UI and keep the memory use down.
+        WEB_CONCURRENCY: "2"
+        SECRET_KEY: ${SECRET_KEY}
+        SITE_ROOT: ${SITE_ROOT}
+        ADMIN_EMAIL: ${ADMIN_EMAIL}
+        ADMIN_PASSWORD: ${ADMIN_PASSWORD}
+        REGISTRATION_OPEN: "${REGISTRATION_OPEN}"
+        # Berth's health probe sends the node address as Host, which Django would reject, and
+        # the public hostname is only known at run time; the ingress only routes the assigned
+        # or custom domains here, so all hosts are accepted.
+        ALLOWED_HOSTS: "*"
+        # Berth's ingress terminates TLS and sets X-Forwarded-Proto.
+        SECURE_PROXY_SSL_HEADER: HTTP_X_FORWARDED_PROTO,https
+        DB: postgres
+        DB_HOST: ${PG_HOST}
+        DB_PORT: ${PG_PORT}
+        DB_USER: ${PG_USER}
+        DB_PASSWORD: ${PG_PASSWORD}
+        DB_NAME: ${PG_NAME}
+        DB_SSLMODE: disable
+        PG_HOST: ${PG_HOST}
+        PG_PORT: ${PG_PORT}
+        PG_PASSWORD: ${PG_PASSWORD}
+        DEFAULT_FROM_EMAIL: "${DEFAULT_FROM_EMAIL}"
+        EMAIL_HOST: "${EMAIL_HOST}"
+        EMAIL_PORT: "${EMAIL_PORT}"
+        EMAIL_HOST_USER: "${EMAIL_HOST_USER}"
+        EMAIL_HOST_PASSWORD: "${EMAIL_HOST_PASSWORD}"
+        EMAIL_USE_TLS: "${EMAIL_USE_TLS}"
+        EMAIL_USE_SSL: "${EMAIL_USE_SSL}"
+      deploy:
+        resources:
+          limits: {cpus: "1", memory: 1G}

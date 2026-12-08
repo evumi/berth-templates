@@ -1,0 +1,58 @@
+id: freshrss
+name: FreshRSS
+icon: freshrss
+website: https://freshrss.org
+description:
+  en: Self-hosted RSS and Atom feed reader with a web interface and a Google Reader compatible API for mobile apps. Subscriptions and articles live in SQLite on a volume, and feeds refresh automatically every 30 minutes. The admin account is created on the first start; the generated passwords are shown on the Variables page (web sign-in and a separate API password for reader apps).
+  zh: 自托管的 RSS / Atom 订阅阅读器，带 Web 界面，并提供兼容 Google Reader 的 API 供手机客户端使用。订阅与文章保存在数据卷上的 SQLite 中，每 30 分钟自动刷新订阅源。管理员账号在首次启动时自动创建，生成的密码可在变量页查看（Web 登录密码和供阅读器 App 使用的独立 API 密码）。
+rollouts:
+  freshrss:
+    # SQLite database and per-user data on one volume: never run two copies.
+    strategy: recreate
+    health_path: /i/
+variables:
+  - key: ADMIN_USER
+    default: "admin"
+    description:
+      en: Username of the first account. Only used on the first start; changing it later has no effect.
+      zh: 首个账号的用户名。仅在首次启动时使用，之后修改无效。
+  - key: ADMIN_PASSWORD
+    generate: password
+    description:
+      en: Password of the first account for the web interface. Only used on the first start; change it later in FreshRSS.
+      zh: 首个账号的 Web 登录密码。仅在首次启动时使用，之后请在 FreshRSS 内修改。
+  - key: ADMIN_API_PASSWORD
+    generate: password
+    description:
+      en: API password for reader apps (Google Reader / Fever compatible clients), separate from the web password. Only used on the first start.
+      zh: 供阅读器 App（Google Reader / Fever 兼容客户端）使用的 API 密码，与 Web 密码不同。仅在首次启动时使用。
+compose: |
+  services:
+    freshrss:
+      # FreshRSS 1.31.0 (latest stable release, 2026-11-23), official Docker Hub image (Debian).
+      image: freshrss/freshrss@sha256:31b0acfcb8e11600aa6ce697ff8d9d7ea620c85d766e5e764f487b433d20d066
+      ports: ["80"]
+      environment:
+        # Built-in cron: refresh feeds at minutes 1 and 31 of every hour.
+        CRON_MIN: "1,31"
+        # The entrypoint evaluates these with the shell, so the public address is read from the
+        # variable Berth injects. They only run on the very first start (empty data volume).
+        FRESHRSS_INSTALL: |-
+          --api-enabled
+          --base-url $$BERTH_PUBLIC_URL
+          --default-user ${ADMIN_USER}
+          --language en
+        FRESHRSS_USER: |-
+          --user ${ADMIN_USER}
+          --password ${ADMIN_PASSWORD}
+          --api-password ${ADMIN_API_PASSWORD}
+          --language en
+      volumes:
+        - freshrss-data:/var/www/FreshRSS/data
+        - freshrss-extensions:/var/www/FreshRSS/extensions
+      deploy:
+        resources:
+          limits: {cpus: "1", memory: 512M}
+  volumes:
+    freshrss-data: {}
+    freshrss-extensions: {}

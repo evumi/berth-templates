@@ -1,0 +1,102 @@
+id: paperless-ngx
+name: Paperless-ngx
+icon: paperless-ngx
+website: https://docs.paperless-ngx.com
+description:
+  en: Document management system that scans, OCRs, tags and archives your documents. Data lives in managed PostgreSQL (metadata), managed Redis (task queue) and two volumes (originals and archived files, and the consume folder). Sign in with the administrator username and the generated password from the variables. Set the public URL variable to the address you will open it at. The consume folder is a volume inside the container only; add documents through the web upload, the API or email, not by dropping files on the host.
+  zh: 文档管理系统，可扫描、OCR、打标签并归档文档。数据保存在托管 PostgreSQL（元数据）、托管 Redis（任务队列）和两个数据卷（原件与归档文件、consume 目录）中。用变量里的管理员用户名和自动生成的密码登录。公网地址变量请填写你实际访问它的地址。consume 目录只是容器内的数据卷，请通过网页上传、API 或邮件添加文档，而不是在宿主机上放文件。
+databases:
+  - name: paperless-ngx-postgres
+    kind: postgres
+    env_prefix: PG
+    # Django with psycopg 3 uses prepared statements and a connection pool of its own.
+    pool_mode: session
+    link_to: [paperless-ngx]
+  - name: paperless-ngx-redis
+    kind: redis
+    env_prefix: REDIS
+    link_to: [paperless-ngx]
+rollouts:
+  paperless-ngx:
+    # Data and media volumes plus start-up migrations: never two versions at once.
+    strategy: recreate
+variables:
+  - key: PAPERLESS_URL
+    required: true
+    description:
+      en: Public HTTPS address of this service without a trailing slash, for example https://paperless.example.com or the address Berth assigned. Needed for login (CSRF) and links in emails.
+      zh: 本服务的公网 HTTPS 地址，末尾不带斜杠，例如 https://paperless.example.com 或 Berth 分配的地址。登录（CSRF 校验）和邮件链接需要它。
+  - key: ADMIN_USERNAME
+    default: "admin"
+    description:
+      en: Username of the administrator, created on first start only.
+      zh: 管理员用户名，仅在首次启动时创建。
+  - key: ADMIN_PASSWORD
+    generate: password
+    description:
+      en: Password of the administrator, used on first start only. Change it later inside Paperless-ngx; changing it here does not alter an existing account.
+      zh: 管理员密码，仅首次启动时使用。之后请在 Paperless-ngx 内修改；在这里修改不会改变已有账号。
+  - key: SECRET_KEY
+    generate: secret
+    description:
+      en: Signs sessions and tokens. Must stay fixed, otherwise every restart signs everyone out.
+      zh: 会话和令牌的签名密钥。必须固定，否则每次重启都会让所有人掉线。
+  - key: OCR_LANGUAGE
+    default: "eng"
+    description:
+      en: OCR language codes joined with +, for example eng+deu. Only English is bundled by default; see the Paperless-ngx docs for other languages.
+      zh: OCR 语言代码，用 + 连接，例如 eng+deu。默认只内置英语，其他语言见 Paperless-ngx 文档。
+compose: |
+  services:
+    paperless-ngx:
+      # Paperless-ngx v3.5.1, official GHCR image; pinned by manifest digest.
+      image: ghcr.io/paperless-ngx/paperless-ngx@sha256:8508853b8a0f8394074260957d0be186c8c64f346973b24a7583de4580f306b9
+      ports: ["8000"]
+      environment:
+        PAPERLESS_URL: ${PAPERLESS_URL}
+        PAPERLESS_SECRET_KEY: ${SECRET_KEY}
+        PAPERLESS_ADMIN_USER: ${ADMIN_USERNAME}
+        PAPERLESS_ADMIN_PASSWORD: ${ADMIN_PASSWORD}
+        PAPERLESS_OCR_LANGUAGE: ${OCR_LANGUAGE}
+        PAPERLESS_REDIS: ${REDIS_URL}
+        PAPERLESS_DBENGINE: postgresql
+        # The split names below are the ones Paperless reads; the PG_ copies keep the
+        # repository's database-key convention.
+        PAPERLESS_DBHOST: ${PG_HOST}
+        PAPERLESS_DBPORT: ${PG_PORT}
+        PAPERLESS_DBNAME: ${PG_NAME}
+        PAPERLESS_DBUSER: ${PG_USER}
+        PAPERLESS_DBPASS: ${PG_PASSWORD}
+        PG_HOST: ${PG_HOST}
+        PG_PORT: ${PG_PORT}
+        PG_PASSWORD: ${PG_PASSWORD}
+        # Berth refuses volume mounts under /usr, so the data paths move.
+        PAPERLESS_DATA_DIR: /paperless/data
+        PAPERLESS_MEDIA_ROOT: /paperless/media
+        PAPERLESS_CONSUMPTION_DIR: /paperless/consume
+        # Berth's health probe calls the instance by its internal IP:port, which Django would
+        # reject as an unknown Host; the ingress already routes by host name.
+        PAPERLESS_ALLOWED_HOSTS: "*"
+        PAPERLESS_DB_OPTIONS: sslmode=disable
+        # Small box: one web worker, one task worker.
+        PAPERLESS_WEBSERVER_WORKERS: "1"
+        PAPERLESS_TASK_WORKERS: "1"
+        PAPERLESS_THREADS_PER_WORKER: "1"
+      volumes:
+        - paperless-ngx-data:/paperless/data
+        - paperless-ngx-media:/paperless/media
+        - paperless-ngx-consume:/paperless/consume
+      healthcheck:
+        test: ["CMD-SHELL", "curl -fsS -o /dev/null -L http://localhost:8000/ || exit 1"]
+        interval: 5s
+        timeout: 10s
+        retries: 3
+        # Waits for the databases, migrates, then starts four processes under gVisor.
+        start_period: 300s
+      deploy:
+        resources:
+          limits: {cpus: "2", memory: 2G}
+  volumes:
+    paperless-ngx-data: {}
+    paperless-ngx-media: {}
+    paperless-ngx-consume: {}

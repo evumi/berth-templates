@@ -1,0 +1,89 @@
+id: windmill
+name: Windmill
+icon: windmill
+website: https://www.windmill.dev
+description:
+  en: "Workflow and script engine: write scripts in TypeScript, Python, Go, Bash, SQL and more, chain them into flows and run them from a web UI, schedules or webhooks. Runs one API/web server and one worker from the same image on a Berth-managed PostgreSQL (session pooling, because Windmill uses LISTEN/NOTIFY). A new install has the default administrator admin@windmill.dev with the password changeme: sign in and change both at once. Berth cannot grant the privileges nsjail needs, so the worker runs scripts without nsjail, directly inside the gVisor-isolated container: only let people you trust write scripts. Add more workers by copying the worker service."
+  zh: "工作流与脚本引擎：用 TypeScript、Python、Go、Bash、SQL 等编写脚本，串成流程，并通过网页、定时任务或 Webhook 运行。同一镜像运行一个 API/网页服务和一个 worker，使用 Berth 托管的 PostgreSQL（会话池模式，因为 Windmill 依赖 LISTEN/NOTIFY）。新安装的默认管理员是 admin@windmill.dev，密码为 changeme：请立即登录并修改邮箱和密码。Berth 无法授予 nsjail 所需的权限，所以 worker 不使用 nsjail，脚本直接在 gVisor 隔离的容器内运行：只让可信任的人编写脚本。需要更多 worker 时可复制 worker 服务。"
+databases:
+  - name: windmill-postgres
+    kind: postgres
+    env_prefix: PG
+    pool_mode: session
+    link_to: [windmill, windmill-worker]
+rollouts:
+  windmill:
+    strategy: bluegreen
+    health_path: /api/version
+  windmill-worker:
+    strategy: bluegreen
+variables:
+  - key: BASE_URL
+    default: ""
+    description:
+      en: Public HTTPS address of this service without a trailing slash. Leave empty to use the address Berth assigns.
+      zh: 本服务的公网 HTTPS 地址，末尾不带斜杠。留空则使用 Berth 分配的地址。
+  - key: SUPERADMIN_SECRET
+    generate: secret
+    description:
+      en: Superadmin bearer token for the API (Authorization header); it stays the same across restarts. Treat it like a root password.
+      zh: API 的超级管理员 Bearer 令牌（Authorization 请求头），重启后保持不变。请像 root 密码一样保管。
+compose: |
+  services:
+    windmill:
+      # Windmill 1.904.1 (community image, 2026-12-08); pinned by manifest digest.
+      image: ghcr.io/windmill-labs/windmill@sha256:bd507c09fd47edfd92bb9b28c221173cfb8453faf3fd60d1fdb01e0d9e5e502a
+      # The database hostname does not resolve until it has started, so wait for it first.
+      command:
+        - bash
+        - -c
+        - |
+          export BASE_URL="$${BASE_URL:-$$BERTH_PUBLIC_URL}"
+          until (exec 3<>/dev/tcp/$$PG_HOST/$$PG_PORT) 2>/dev/null; do sleep 2; done
+          exec windmill
+      ports: ["8000"]
+      environment:
+        MODE: server
+        DATABASE_URL: ${PG_URL}
+        PG_HOST: ${PG_HOST}
+        PG_PORT: ${PG_PORT}
+        PG_PASSWORD: ${PG_PASSWORD}
+        BASE_URL: ${BASE_URL}
+        SUPERADMIN_SECRET: ${SUPERADMIN_SECRET}
+      healthcheck:
+        start_period: 300s
+      deploy:
+        resources:
+          limits: {cpus: "1", memory: 1G}
+    windmill-worker:
+      image: ghcr.io/windmill-labs/windmill@sha256:bd507c09fd47edfd92bb9b28c221173cfb8453faf3fd60d1fdb01e0d9e5e502a
+      # The worker binds its own HTTP server to 127.0.0.1:$PORT, and Berth sets PORT to the
+      # published port, so Berth cannot reach it. A tiny listener on the container's own address,
+      # same port, runs beside it (the two binds do not collide); it dies with the container. It
+      # keeps each connection open for 30 s because Berth's probe treats an instant close as
+      # "not listening".
+      command:
+        - bash
+        - -c
+        - |
+          python3 -c 'import socket,threading,time
+          s=socket.socket(); s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1); s.bind((socket.gethostbyname(socket.gethostname()),8099)); s.listen(16)
+          def h(c): time.sleep(30); c.close()
+          while True: threading.Thread(target=h,args=(s.accept()[0],),daemon=True).start()' &
+          until (exec 3<>/dev/tcp/$$PG_HOST/$$PG_PORT) 2>/dev/null; do sleep 2; done
+          exec windmill
+      expose: ["8099"]
+      environment:
+        MODE: worker
+        WORKER_GROUP: default
+        DATABASE_URL: ${PG_URL}
+        PG_HOST: ${PG_HOST}
+        PG_PORT: ${PG_PORT}
+        PG_PASSWORD: ${PG_PASSWORD}
+        # nsjail needs privileges Berth does not grant; gVisor is the sandbox.
+        DISABLE_NSJAIL: "true"
+      healthcheck:
+        start_period: 300s
+      deploy:
+        resources:
+          limits: {cpus: "1.5", memory: 2G}

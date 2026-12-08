@@ -1,0 +1,62 @@
+id: ghost
+name: Ghost
+icon: ghost
+website: https://ghost.org
+description:
+  en: Ghost publishing platform for blogs, newsletters and memberships. Posts, members and settings live in a Berth-managed MySQL database; themes, images and uploads are on the content volume. Open <public URL>/ghost and create the owner account on first visit. Mail is not configured, so member sign-in links, newsletters and password resets will not be delivered until you add a mail server (the mail__* settings). Ghost's optional ActivityPub and analytics containers are not included.
+  zh: Ghost 博客、邮件订阅与会员发布平台。文章、会员和设置保存在 Berth 托管的 MySQL 中；主题、图片和上传文件保存在 content 数据卷上。首次打开 <公网地址>/ghost 即可创建站长账号。未配置发信，会员登录链接、邮件订阅和找回密码邮件在接入邮件服务器（mail__* 设置）之前都无法送达。不包含 Ghost 可选的 ActivityPub 和统计分析容器。
+databases:
+  - name: ghost-mysql
+    kind: mysql
+    # Mapped to Ghost's database__connection__* names in the environment below.
+    env_prefix: GHOSTDB
+    link_to: [ghost]
+rollouts:
+  ghost:
+    # Migrations run at start and content is on a volume: never run two copies.
+    strategy: recreate
+    health_path: /ghost/api/admin/site/
+variables:
+  - key: GHOST_URL
+    default: ""
+    description:
+      en: Public HTTPS address of the site, e.g. https://blog.example.com. Leave empty to use the address assigned by Berth. Ghost builds every link and redirect from it; set it to your own domain once you add one.
+      zh: 站点的公网 HTTPS 地址，例如 https://blog.example.com。留空则使用 Berth 分配的地址。Ghost 的所有链接和跳转都由它生成；绑定自有域名后请改成该域名。
+compose: |
+  services:
+    ghost:
+      # Ghost 6.81.2, official image (Node 22); pinned by manifest digest. 6.82.0 was released on
+      # 2026-12-08 but has no image yet.
+      image: ghost@sha256:887997f410d2faed15c941ce4d6bea3c44567aedd705b3b71bd8d39f9070c4ae
+      # Ghost exits on its first failed database connection and the managed database's host name
+      # does not resolve until it is up, so wait first. The entrypoint chowns the content volume
+      # and drops to the node user only when it is given exactly `node current/index.js`.
+      command:
+        - /bin/bash
+        - -c
+        - |-
+          until (exec 3<>/dev/tcp/$$GHOSTDB_HOST/$$GHOSTDB_PORT) 2>/dev/null; do sleep 2; done
+          export url="$${GHOST_URL:-$$BERTH_PUBLIC_URL}"
+          exec docker-entrypoint.sh node current/index.js
+      ports: ["2368"]
+      environment:
+        GHOST_URL: ${GHOST_URL}
+        GHOSTDB_HOST: ${GHOSTDB_HOST}
+        GHOSTDB_PORT: ${GHOSTDB_PORT}
+        GHOSTDB_PASSWORD: ${GHOSTDB_PASSWORD}
+        database__client: mysql
+        database__connection__host: ${GHOSTDB_HOST}
+        database__connection__port: ${GHOSTDB_PORT}
+        database__connection__user: ${GHOSTDB_USER}
+        database__connection__password: ${GHOSTDB_PASSWORD}
+        database__connection__database: ${GHOSTDB_NAME}
+      volumes:
+        - ghost-content:/var/lib/ghost/content
+      healthcheck:
+        # First start runs the database migrations.
+        start_period: 300s
+      deploy:
+        resources:
+          limits: {cpus: "1", memory: 1G}
+  volumes:
+    ghost-content: {}

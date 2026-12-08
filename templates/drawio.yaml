@@ -1,0 +1,34 @@
+id: drawio
+name: draw.io
+icon: drawio
+website: https://github.com/jgraph/drawio
+description:
+  en: Diagram editor (flowcharts, UML, network and architecture diagrams) served by the official draw.io image. The server stores nothing, diagrams stay in the visitor's browser or in the storage they pick (device, Google Drive, OneDrive, GitHub), so there is no volume and no sign-in. Anyone with the address can use it, so put it behind access control if it should be private. The separate image-export server is not included, so server-side PNG/PDF export is unavailable (the editor still exports in the browser).
+  zh: 图表编辑器（流程图、UML、网络与架构图），由官方 draw.io 镜像提供。服务器不保存任何内容，图表留在访问者的浏览器或其选择的存储（本地设备、Google Drive、OneDrive、GitHub）中，因此没有数据卷，也无需登录。知道地址的人都能使用，需要私有时请自行加访问控制。不含独立的图片导出服务，服务端 PNG/PDF 导出不可用（编辑器仍可在浏览器内导出）。
+rollouts:
+  drawio:
+    # Stateless: a new copy can run beside the old one.
+    strategy: bluegreen
+    health_path: /index.html
+variables:
+  - key: DRAWIO_BASE_URL
+    default: ""
+    description:
+      en: Public URL, e.g. https://draw.example.com. Leave empty to use the public URL assigned by Berth.
+      zh: 公开地址，例如 https://draw.example.com。留空时自动使用 Berth 分配的公网地址。
+compose: |
+  services:
+    drawio:
+      # draw.io 32.8.2, official image; pinned by manifest digest.
+      image: jgraph/drawio@sha256:dfa207a30dfa4a2e664bc4571691c674324d97bd0c46edf7cbb7a151fa433076
+      # The entrypoint reads DRAWIO_BASE_URL before starting Tomcat, so fall back to the
+      # Berth URL here, then hand over to the image's own entrypoint and command.
+      command: ["/bin/sh", "-c", 'export DRAWIO_BASE_URL="$${DRAWIO_BASE_URL:-$$BERTH_PUBLIC_URL}"; exec /docker-entrypoint.sh catalina.sh run']
+      ports: ["8080"]
+      environment:
+        DRAWIO_BASE_URL: ${DRAWIO_BASE_URL}
+        # Tomcat's default heap is a quarter of the limit; cap it so the JVM fits.
+        CATALINA_OPTS: "-Xms64m -Xmx256m -XX:MaxMetaspaceSize=128m"
+      deploy:
+        resources:
+          limits: {cpus: "1", memory: 512M}

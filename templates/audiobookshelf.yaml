@@ -1,0 +1,31 @@
+id: audiobookshelf
+name: Audiobookshelf
+icon: audiobookshelf
+website: https://www.audiobookshelf.org
+description:
+  en: Audiobook and podcast server with a web player and mobile apps. Its SQLite database and settings live on one volume, cover art and caches on a second, and the library on a third (mounted at /audiobooks). Open the site and create the root user on first visit. Add books through Upload in the web UI (it writes into /audiobooks, so create a library whose folder is /audiobooks) or from the service terminal; podcasts can also be fetched from RSS feeds into the same volume.
+  zh: 有声书与播客服务器，带网页播放器和手机客户端。SQLite 数据库和设置在一个卷中，封面与缓存在第二个卷中，媒体库在第三个卷中（挂载在 /audiobooks）。首次打开网站时创建 root 用户。添加书籍请在网页中使用“上传”（写入 /audiobooks，需先创建文件夹为 /audiobooks 的媒体库），也可通过服务终端放入文件；播客可直接从 RSS 订阅下载到同一个卷。
+rollouts:
+  audiobookshelf:
+    # SQLite database with a single writer: never run two copies.
+    strategy: recreate
+    health_path: /healthcheck
+compose: |
+  services:
+    audiobookshelf:
+      # Audiobookshelf v2.38.0, official image; pinned by manifest digest.
+      image: ghcr.io/advplyr/audiobookshelf@sha256:60064c23f32fd9099fd39e82c5132c51701d1221135bbca04cd099b589e1edc3
+      ports: ["80"]
+      environment:
+        TZ: Etc/UTC
+      volumes:
+        - audiobookshelf-config:/config
+        - audiobookshelf-metadata:/metadata
+        - audiobookshelf-library:/audiobooks
+      deploy:
+        resources:
+          limits: {cpus: "1", memory: 1G}
+  volumes:
+    audiobookshelf-config: {}
+    audiobookshelf-metadata: {}
+    audiobookshelf-library: {}

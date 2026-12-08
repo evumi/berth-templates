@@ -1,0 +1,86 @@
+id: directus
+name: Directus
+icon: directus
+website: https://directus.io
+description:
+  en: Open-source headless CMS and data platform that wraps a SQL database with an instant REST and GraphQL API and an admin app. Content lives in a managed PostgreSQL database, a managed Redis caches responses, and uploaded files are stored in the uploads volume. Sign in at the public URL with the admin email and the generated password (see the variables). WebSockets are enabled at /websocket.
+  zh: 开源的无头 CMS 和数据平台，为 SQL 数据库即时提供 REST、GraphQL 接口和管理后台。内容存放在托管 PostgreSQL 中，托管 Redis 用作响应缓存，上传的文件保存在 uploads 卷里。用管理员邮箱和生成的密码登录公网地址（密码见变量）。已启用 /websocket 的 WebSocket。
+databases:
+  - name: directus-postgres
+    kind: postgres
+    env_prefix: PG
+    # Directus uses Knex with advisory locks for migrations; keep the session pool.
+    pool_mode: session
+    link_to: [directus]
+  - name: directus-redis
+    kind: redis
+    env_prefix: REDIS
+    link_to: [directus]
+rollouts:
+  directus:
+    # Uploads on a volume and schema migrations at start-up: never run two copies.
+    strategy: recreate
+    health_path: /server/ping
+variables:
+  - key: ADMIN_EMAIL
+    required: true
+    description:
+      en: Email of the first administrator, created on the first start. Sign in with it.
+      zh: 第一个管理员的邮箱，首次启动时创建。用它登录。
+  - key: ADMIN_PASSWORD
+    generate: password
+    description:
+      en: Password of the first administrator. Members and owners can reveal it in Berth. It only applies when the account is first created; change it later inside Directus.
+      zh: 第一个管理员的密码。成员和所有者可在 Berth 中查看。仅在首次创建账号时生效，之后请在 Directus 内修改。
+  - key: SECRET
+    generate: secret
+    description:
+      en: Secret that signs access tokens. Keep it stable; changing it signs everyone out.
+      zh: 用于签发访问令牌的密钥。请保持不变，更改后所有人需要重新登录。
+  - key: PUBLIC_URL
+    default: ""
+    description:
+      en: Public HTTPS address used in links, emails and OAuth redirects. Leave empty to use the address Berth assigns.
+      zh: 链接、邮件和 OAuth 回调使用的公网 HTTPS 地址。留空则使用 Berth 分配的地址。
+compose: |
+  services:
+    directus:
+      # Directus 12.7.0, official image; pinned by manifest digest.
+      image: directus/directus@sha256:f197911d949a37d882f781b0381955b851c86625435014cd67bdaf3eabcff2a7
+      # The database host does not resolve until its service has started and Directus exits on
+      # its first failed connection, so wait for it. PUBLIC_URL falls back to Berth's address.
+      command:
+        - sh
+        - -c
+        - |
+          until nc -z "$$PG_HOST" "$$PG_PORT"; do sleep 2; done
+          export PUBLIC_URL="$${PUBLIC_URL:-$$BERTH_PUBLIC_URL}"
+          exec node docker-entrypoint.cjs
+      ports: ["8055"]
+      environment:
+        PG_HOST: ${PG_HOST}
+        PG_PORT: ${PG_PORT}
+        PG_PASSWORD: ${PG_PASSWORD}
+        DB_CLIENT: pg
+        DB_CONNECTION_STRING: ${PG_URL}
+        REDIS: ${REDIS_URL}
+        CACHE_ENABLED: "true"
+        CACHE_STORE: redis
+        ADMIN_EMAIL: ${ADMIN_EMAIL}
+        ADMIN_PASSWORD: ${ADMIN_PASSWORD}
+        SECRET: ${SECRET}
+        PUBLIC_URL: ${PUBLIC_URL}
+        WEBSOCKETS_ENABLED: "true"
+        TELEMETRY: "false"
+      volumes:
+        # Created by the image and owned by the unprivileged node user, which the volume inherits.
+        - directus-uploads:/directus/uploads
+      healthcheck:
+        test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost:8055/server/ping"]
+        # First boot installs the schema and creates the admin.
+        start_period: 300s
+      deploy:
+        resources:
+          limits: {cpus: "1", memory: 1G}
+  volumes:
+    directus-uploads: {}

@@ -1,0 +1,43 @@
+id: grafana
+name: Grafana
+icon: grafana
+website: https://grafana.com/oss/grafana/
+description:
+  en: Dashboards and alerting for metrics, logs and other data sources (open-source edition). Its own data (dashboards, users, data source settings) is a SQLite database on a volume. Sign in as admin with the generated GF_SECURITY_ADMIN_PASSWORD (reveal it on the variables page), then add a data source.
+  zh: 指标、日志等数据的看板与告警工具（开源版）。自身数据（看板、用户、数据源设置）保存在卷上的 SQLite 数据库中。使用 admin 账号和自动生成的 GF_SECURITY_ADMIN_PASSWORD 登录（可在变量页查看），然后添加数据源。
+rollouts:
+  grafana:
+    # SQLite is a single-writer database on the volume: never run two copies.
+    strategy: recreate
+    health_path: /api/health
+variables:
+  - key: GF_SECURITY_ADMIN_PASSWORD
+    generate: password
+    description:
+      en: Password of the admin user. It is applied on the first start only; later changes are made in Grafana.
+      zh: admin 用户的密码。仅在首次启动时生效，之后请在 Grafana 内修改。
+  - key: GF_SERVER_ROOT_URL
+    required: true
+    description:
+      en: Public HTTPS address of this service (the domain Berth assigns or yours, without a trailing path). Grafana uses it for links in alerts and emails and for OAuth redirects.
+      zh: 本服务的公网 HTTPS 地址（Berth 分配的域名或自定义域名，不带路径）。Grafana 用它生成告警、邮件中的链接和 OAuth 回调地址。
+compose: |
+  services:
+    grafana:
+      # Grafana OSS v13.3.2, official image; pinned by manifest digest.
+      image: grafana/grafana@sha256:81556409ba48b2b922e0adb69a2511337d8ba7578f11962eefa6149a2d815101
+      ports: ["3000"]
+      environment:
+        GF_SECURITY_ADMIN_USER: admin
+        GF_SECURITY_ADMIN_PASSWORD: ${GF_SECURITY_ADMIN_PASSWORD}
+        GF_SERVER_ROOT_URL: ${GF_SERVER_ROOT_URL}
+        GF_USERS_ALLOW_SIGN_UP: "false"
+        GF_ANALYTICS_REPORTING_ENABLED: "false"
+        GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      volumes:
+        - grafana-data:/var/lib/grafana
+      deploy:
+        resources:
+          limits: {cpus: "1", memory: 512M}
+  volumes:
+    grafana-data: {}

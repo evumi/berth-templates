@@ -1,0 +1,36 @@
+id: kanboard
+name: Kanboard
+icon: kanboard
+website: https://kanboard.org
+description:
+  en: Kanban project management. Projects, tasks, users and uploaded attachments live in a SQLite database and files on one volume (data); the plugins volume is kept too, but plugins cannot be installed from the web UI. First sign-in is the built-in account admin with password admin (Kanboard has no setting for it), so change the password under your profile right away, because the page is public. The JSON-RPC API at /jsonrpc.php accepts the user "jsonrpc" with the generated API_AUTHENTICATION_TOKEN variable, or any user's own credentials. Attachments up to 32 MB.
+  zh: 看板式项目管理。项目、任务、用户保存在数据卷中的 SQLite 数据库里，附件保存在同一数据卷上，插件目录也有单独的卷，但不能通过网页安装插件。首次登录使用内置账号 admin，密码 admin（Kanboard 没有可设置它的选项）：页面对公网开放，请登录后立刻在个人资料里修改密码。JSON-RPC 接口位于 /jsonrpc.php，可用用户名 jsonrpc 加自动生成的 API_AUTHENTICATION_TOKEN 变量访问，或使用任意用户自己的账号。附件上限 32 MB。
+rollouts:
+  kanboard:
+    # SQLite database and attachments on one volume with a single writer: never run two copies.
+    strategy: recreate
+    health_path: /healthcheck.php
+variables:
+  - key: API_AUTHENTICATION_TOKEN
+    generate: secret
+    description:
+      en: Application API token for /jsonrpc.php (user name "jsonrpc"). Stays the same across restarts.
+      zh: /jsonrpc.php 的应用级 API 令牌（用户名为 jsonrpc），重启后保持不变。
+compose: |
+  services:
+    kanboard:
+      # Kanboard v1.2.58, official image (nginx + php-fpm under s6); pinned by manifest digest.
+      # SQLite is Kanboard's own default and what small installs use, so no database service.
+      image: kanboard/kanboard@sha256:51a912ecd3b6df0cca2cfb521edb2cb92462c59fff427a4938465178b1f54d19
+      ports: ["80"]
+      environment:
+        API_AUTHENTICATION_TOKEN: ${API_AUTHENTICATION_TOKEN}
+      volumes:
+        - kanboard-data:/var/www/app/data
+        - kanboard-plugins:/var/www/app/plugins
+      deploy:
+        resources:
+          limits: {cpus: "1", memory: 512M}
+  volumes:
+    kanboard-data: {}
+    kanboard-plugins: {}

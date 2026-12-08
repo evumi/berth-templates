@@ -1,0 +1,45 @@
+id: pocketbase
+name: PocketBase
+icon: pocketbase
+website: https://pocketbase.io
+description:
+  en: Open-source backend in one process - SQLite database, auth, file storage, realtime API and an admin dashboard. All data lives in the pb_data volume. Sign in to the dashboard at <public URL>/_/ with the superuser email and the generated password (see the variables). For realtime (SSE) subscriptions to work reliably, open Settings > Application > IP proxy headers, enable X-Forwarded-For and choose "Use rightmost IP" (Berth's ingress appends the client address; without this, about a third of the subscribe calls fail with "Invalid realtime client").
+  zh: 单进程开源后端，内置 SQLite 数据库、用户认证、文件存储、实时 API 和管理后台。所有数据都在 pb_data 卷里。用超级用户邮箱和生成的密码登录 <公网地址>/_/ 管理后台（密码见变量）。要让实时（SSE）订阅稳定工作，请在 Settings > Application > IP proxy headers 中启用 X-Forwarded-For 并选择 “Use rightmost IP”（Berth 的入口会在末尾追加客户端地址；不设置时约三分之一的订阅请求会报 “Invalid realtime client”）。
+rollouts:
+  pocketbase:
+    # SQLite on a volume with a single writer: never run two copies.
+    strategy: recreate
+    health_path: /api/health
+variables:
+  - key: PB_ADMIN_EMAIL
+    required: true
+    description:
+      en: Email of the superuser, created (or its password reset) on every start. Use it to sign in at /_/.
+      zh: 超级用户的邮箱，每次启动时创建（或重置密码）。用它登录 /_/ 管理后台。
+  - key: PB_ADMIN_PASSWORD
+    generate: password
+    description:
+      en: Superuser password. Members and owners can reveal it in Berth; changing it here resets the superuser's password on the next deploy.
+      zh: 超级用户密码。成员和所有者可在 Berth 中查看；在此修改后，下次部署会重置该超级用户的密码。
+compose: |
+  services:
+    pocketbase:
+      # PocketBase v0.40.6, the newest upstream release on 2026-12-09. Upstream publishes no
+      # container image; this is muchobien/pocketbase (the most used community image, about
+      # 570 stars, built from the official release zips with checksum verification, Alpine
+      # base pinned, updated in Nov 2026). Its entrypoint runs `superuser upsert` from
+      # PB_ADMIN_EMAIL/PB_ADMIN_PASSWORD before `serve`.
+      image: ghcr.io/muchobien/pocketbase@sha256:9a0be68a80ca1348ba8d15f217b3f983be4c094b3c571a09b3ebdeb357259338
+      ports: ["8090"]
+      environment:
+        PB_ADMIN_EMAIL: ${PB_ADMIN_EMAIL}
+        PB_ADMIN_PASSWORD: ${PB_ADMIN_PASSWORD}
+      volumes:
+        # Database, uploaded files and backups. pb_public and pb_hooks are not volumes: there
+        # is no way to put files into them on Berth.
+        - pocketbase-data:/pb_data
+      deploy:
+        resources:
+          limits: {cpus: "1", memory: 512M}
+  volumes:
+    pocketbase-data: {}

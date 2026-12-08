@@ -1,0 +1,139 @@
+id: chatwoot
+name: Chatwoot
+icon: chatwoot
+website: https://www.chatwoot.com
+description:
+  en: Open-source customer support inbox for live chat, email and social channels (Community Edition). Conversations live in a bundled PostgreSQL with pgvector on a volume, and Redis is managed by Berth. It runs a web service and a Sidekiq worker service. The first start migrates the database and takes several minutes; then open the public URL and finish the onboarding form, which creates the first administrator. Outgoing email needs SMTP settings added as variables. Uploaded files are stored on the web service's volume.
+  zh: 开源客服收件箱，支持网页在线聊天、邮件和社交渠道（社区版）。会话数据存放在内置的 PostgreSQL（含 pgvector，数据卷）中，Redis 由 Berth 托管。分为 Web 服务和 Sidekiq 后台服务两个服务。首次启动要迁移数据库，需要几分钟；之后打开公网地址完成初始化表单，即创建第一个管理员。发送邮件需要另行添加 SMTP 变量。上传的文件保存在 Web 服务的数据卷中。
+databases:
+  - name: chatwoot-redis
+    kind: redis
+    env_prefix: REDIS
+    link_to: [chatwoot, chatwoot-sidekiq]
+rollouts:
+  chatwoot-postgres:
+    strategy: recreate
+  chatwoot:
+    # Runs database migrations at start and owns the upload volume: never run two copies.
+    strategy: recreate
+    health_path: /api
+  chatwoot-sidekiq:
+    strategy: recreate
+variables:
+  - key: SECRET_KEY_BASE
+    generate: secret
+    description:
+      en: Rails secret for sessions and encrypted fields. Must stay the same, otherwise everyone is signed out and stored channel credentials become unreadable.
+      zh: Rails 会话和加密字段的密钥。必须保持不变，否则所有人会被登出，已保存的渠道凭据也无法解密。
+  - key: POSTGRES_PASSWORD
+    generate: password
+    description:
+      en: Password of the bundled PostgreSQL. Set at first start, so it must stay the same afterwards.
+      zh: 内置 PostgreSQL 的密码。首次启动时写入，之后必须保持不变。
+  - key: FRONTEND_URL
+    default: ""
+    description:
+      en: Public HTTPS address used in links and widget code. Leave empty to use the address Berth assigns.
+      zh: 链接和聊天插件代码中使用的公网 HTTPS 地址。留空则使用 Berth 分配的地址。
+  - key: ENABLE_ACCOUNT_SIGNUP
+    default: "false"
+    description:
+      en: "false: only the onboarding form creates the first account. true: anyone can open a new account. api_only: signup only through the API."
+      zh: "false：只有初始化表单能创建第一个账号。true：任何人都能注册新账号。api_only：只能通过 API 注册。"
+compose: |
+  services:
+    chatwoot-postgres:
+      # pgvector 0.8 on PostgreSQL 17 (pg17), official image. Chatwoot needs the vector extension,
+      # which Berth's managed PostgreSQL does not have. Reachable only inside the project.
+      image: pgvector/pgvector@sha256:5b07d56d9dff59b4dcfa6bb385f1870c9c4a2f30389bab4444e8d361e0739061
+      expose: ["5432"]
+      environment:
+        POSTGRES_USER: postgres
+        POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+        POSTGRES_DB: chatwoot
+        PGDATA: /var/lib/postgresql/data/pgdata
+      volumes:
+        - chatwoot-pgdata:/var/lib/postgresql/data
+      deploy:
+        resources:
+          limits: {cpus: "1", memory: 512M}
+    chatwoot:
+      # Chatwoot v4.20.3 Community Edition, official image; pinned by manifest digest.
+      image: chatwoot/chatwoot@sha256:eda5a2836db540b421d9f6ab16b89d6d7efe60e8ebf9e8c7331cc13190a29013
+      # The image has no entrypoint. Prepare (create, migrate, seed) the database, retrying until
+      # it accepts connections, then start Rails.
+      command:
+        - sh
+        - -c
+        - |
+          export FRONTEND_URL="$${FRONTEND_URL:-$$BERTH_PUBLIC_URL}"
+          rm -f /app/tmp/pids/server.pid
+          until bundle exec rails db:chatwoot_prepare; do
+            echo "database not ready, retrying"
+            sleep 5
+          done
+          exec bundle exec rails s -p 3000 -b 0.0.0.0
+      ports: ["3000"]
+      environment:
+        RAILS_ENV: production
+        NODE_ENV: production
+        INSTALLATION_ENV: docker
+        SECRET_KEY_BASE: ${SECRET_KEY_BASE}
+        FRONTEND_URL: ${FRONTEND_URL}
+        FORCE_SSL: "true"
+        ENABLE_ACCOUNT_SIGNUP: ${ENABLE_ACCOUNT_SIGNUP}
+        POSTGRES_HOST: chatwoot-postgres
+        POSTGRES_PORT: "5432"
+        POSTGRES_DATABASE: chatwoot
+        POSTGRES_USERNAME: postgres
+        POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+        REDIS_URL: ${REDIS_URL}
+        RAILS_LOG_TO_STDOUT: "true"
+        LOG_LEVEL: info
+      volumes:
+        - chatwoot-storage:/app/storage
+      healthcheck:
+        # First start creates the schema; Rails also boots slowly under gVisor.
+        start_period: 600s
+      deploy:
+        resources:
+          limits: {cpus: "1.5", memory: 1280M}
+    chatwoot-sidekiq:
+      image: chatwoot/chatwoot@sha256:eda5a2836db540b421d9f6ab16b89d6d7efe60e8ebf9e8c7331cc13190a29013
+      # Wait until the web service has migrated the database, then run the worker. Sidekiq
+      # listens on nothing and Berth wants a port per service, so a one-line listener runs
+      # beside it; it dies with the container, whose main process is Sidekiq. It keeps each connection open
+      # for 30 s because Berth's probe treats an instant close as "not listening yet".
+      command:
+        - sh
+        - -c
+        - |
+          # FORCE_SSL would redirect a plain request to https, so say it came through the proxy.
+          until wget -q -O /dev/null --header "X-Forwarded-Proto: https" http://chatwoot:3000/api; do sleep 5; done
+          ruby -rsocket -e 's = TCPServer.new("0.0.0.0", 9393); loop { Thread.new(s.accept) { |c| sleep 30; c.close } }' &
+          exec bundle exec sidekiq -C config/sidekiq.yml
+      expose: ["9393"]
+      healthcheck:
+        # Covers the wait for the web service's first migration.
+        start_period: 600s
+      environment:
+        RAILS_ENV: production
+        NODE_ENV: production
+        INSTALLATION_ENV: docker
+        SECRET_KEY_BASE: ${SECRET_KEY_BASE}
+        FRONTEND_URL: ${FRONTEND_URL}
+        POSTGRES_HOST: chatwoot-postgres
+        POSTGRES_PORT: "5432"
+        POSTGRES_DATABASE: chatwoot
+        POSTGRES_USERNAME: postgres
+        POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+        REDIS_URL: ${REDIS_URL}
+        SIDEKIQ_CONCURRENCY: "5"
+        RAILS_LOG_TO_STDOUT: "true"
+        LOG_LEVEL: info
+      deploy:
+        resources:
+          limits: {cpus: "1", memory: 1G}
+  volumes:
+    chatwoot-pgdata: {}
+    chatwoot-storage: {}

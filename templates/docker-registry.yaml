@@ -1,0 +1,68 @@
+id: docker-registry
+name: Docker Registry
+icon: docker-registry
+website: https://distribution.github.io/distribution/
+description:
+  en: >-
+    Private container image registry (CNCF Distribution v3). Images are stored on a volume. It is never
+    open: every request needs the login defined by AUTH_USER and AUTH_PASSWORD_HASH. Berth cannot compute a
+    bcrypt hash, so you must supply the hash of the password you choose; make it with
+    `htpasswd -nbB -C 10 admin 'your-password'` (take what follows the colon) and keep the password yourself. Then
+    `docker login <public address>` and push to `<public address>/name:tag`. There is a single account; to
+    change the password, change the hash and redeploy. Images are not deleted by the registry API unless you
+    turn deletion on yourself.
+  zh: >-
+    私有容器镜像仓库（CNCF Distribution v3），镜像保存在存储卷里。仓库永远不会无防护开放：
+    每个请求都要用 AUTH_USER 和 AUTH_PASSWORD_HASH 定义的账号登录。Berth 无法代为计算 bcrypt 哈希，
+    所以需要你为自己选定的密码提供哈希：用 `htpasswd -nbB -C 10 admin '你的密码'` 生成（取冒号后面的部分），
+    密码请自己保存。之后用 `docker login <公网地址>` 登录，并推送到 `<公网地址>/名称:标签`。
+    只有一个账号；要换密码，修改哈希后重新部署即可。注册表 API 默认不允许删除镜像。
+rollouts:
+  docker-registry:
+    # One writer on the storage volume: never run two copies.
+    strategy: recreate
+variables:
+  - key: AUTH_USER
+    default: "admin"
+    description:
+      en: Name of the only account. Letters and digits only.
+      zh: 唯一账号的用户名，只能用字母和数字。
+  - key: AUTH_PASSWORD_HASH
+    required: true
+    description:
+      en: "bcrypt hash of the password, required so the registry is never open. Make it with `htpasswd -nbB -C 10 admin 'your-password'` and paste only the part after `admin:` (it starts with $2y$ or $2a$)."
+      zh: "密码的 bcrypt 哈希，必须填写，保证仓库不会无防护暴露。用 `htpasswd -nbB -C 10 admin '你的密码'` 生成，只粘贴 `admin:` 后面的部分（以 $2y$ 或 $2a$ 开头）。"
+  - key: HTTP_SECRET
+    generate: secret
+    description:
+      en: Signs the state of in-progress uploads. Must stay fixed, otherwise uploads that are running during a restart fail.
+      zh: 用于签名进行中的上传状态。必须固定，否则重启时正在进行的上传会失败。
+compose: |
+  services:
+    docker-registry:
+      # Distribution 3.1.3, official image (runs as root); pinned by manifest digest.
+      image: registry@sha256:29172d09b5bc18e830ee72cb587f969766f6305b479daacab52575e1bbc27469
+      # Berth cannot mount a file, so the start-up script writes the htpasswd file from the variables.
+      # Names such as REGISTRY_* are config overrides for the registry itself, hence AUTH_*.
+      command:
+        - /bin/sh
+        - -c
+        - |
+          set -e
+          mkdir -p /auth
+          printf '%s:%s\n' "$$AUTH_USER" "$$AUTH_PASSWORD_HASH" > /auth/htpasswd
+          exec registry serve /etc/distribution/config.yml
+      ports: ["5000"]
+      environment:
+        AUTH_USER: ${AUTH_USER}
+        AUTH_PASSWORD_HASH: ${AUTH_PASSWORD_HASH}
+        REGISTRY_AUTH_HTPASSWD_REALM: Registry
+        REGISTRY_AUTH_HTPASSWD_PATH: /auth/htpasswd
+        REGISTRY_HTTP_SECRET: ${HTTP_SECRET}
+      volumes:
+        - registry-data:/var/lib/registry
+      deploy:
+        resources:
+          limits: {cpus: "1", memory: 512M}
+  volumes:
+    registry-data: {}

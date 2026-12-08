@@ -1,0 +1,35 @@
+id: qdrant
+name: Qdrant
+icon: qdrant
+website: https://qdrant.tech
+description:
+  en: Qdrant vector database with a REST API (over HTTPS) for similarity search. Collections and points are stored on a volume and survive redeploys. Every request must send the generated API key in an "api-key" header (shown in the variables); the web dashboard at /dashboard asks for the same key. Keep the default in-memory vector storage for small and medium collections; on_disk storage works but memory figures inside the container are inflated while segments are rewritten, so keep an eye on the memory limit (1 GB by default). The gRPC port is not exposed.
+  zh: Qdrant 向量数据库，通过 REST API（HTTPS）提供相似度搜索。集合和向量点保存在数据卷上，重新部署后不会丢失。所有请求都必须在 "api-key" 请求头中带上自动生成的 API 密钥（见变量）；/dashboard 网页控制台也需要填写同一个密钥。中小规模集合建议保持默认的内存向量存储；on_disk 存储可用，但在重写分段时容器内显示的内存占用会虚高，请留意内存上限（默认 1 GB）。不开放 gRPC 端口。
+rollouts:
+  qdrant:
+    # One storage volume with a single writer: never run two copies at once.
+    strategy: recreate
+    health_path: /readyz
+variables:
+  - key: QDRANT_API_KEY
+    generate: secret
+    description:
+      en: API key every client must send in the "api-key" header. Rotate it by changing this value and redeploying.
+      zh: 所有客户端必须在 "api-key" 请求头中携带的 API 密钥。修改此值并重新部署即可更换。
+compose: |
+  services:
+    qdrant:
+      # Qdrant v1.20.3, official image; pinned by manifest digest.
+      image: qdrant/qdrant@sha256:688a2aad51c5d5321b475f797ba54d706c712988b80a20d4a56bc70b321f3649
+      ports: ["6333"]
+      environment:
+        QDRANT__SERVICE__API_KEY: ${QDRANT_API_KEY}
+        # Telemetry is opt-out upstream; keep a self-hosted install quiet.
+        QDRANT__TELEMETRY_DISABLED: "true"
+      volumes:
+        - qdrant-storage:/qdrant/storage
+      deploy:
+        resources:
+          limits: {cpus: "1", memory: 1G}
+  volumes:
+    qdrant-storage: {}

@@ -1,0 +1,54 @@
+id: anythingllm
+name: AnythingLLM
+icon: anythingllm
+website: https://github.com/Mintplex-Labs/anything-llm
+description:
+  en: Chat workspace over your own documents, with built-in retrieval (RAG). Documents, the SQLite database, the LanceDB vector store and the downloaded embedding model all live in the storage volume. The first visit sets the instance up, so open the address and complete setup right away (enable multi-user mode to make the first account the administrator), because until then anyone with the address can. Choose a chat model provider under Settings; the built-in embedder runs on the CPU and downloads its model on first use. Upstream asks for the SYS_ADMIN capability for the bundled web scraper; Berth does not grant it, and scraping a plain web page still works without it.
+  zh: 基于你自己文档的对话工作区，内置检索增强（RAG）。文档、SQLite 数据库、LanceDB 向量库和下载的嵌入模型都保存在存储卷中。首次访问即进行初始化，请打开地址后立刻完成设置（开启多用户模式，第一个账号即管理员），否则任何知道地址的人都可以先设置。请在设置中选择对话模型服务；内置嵌入器在 CPU 上运行，首次使用时会下载模型。上游建议为内置网页抓取器授予 SYS_ADMIN 权限，Berth 不授予该权限，但抓取普通网页仍可正常使用。
+rollouts:
+  anythingllm:
+    # SQLite and LanceDB on one volume with a single writer: never run two copies.
+    strategy: recreate
+    health_path: /api/ping
+variables:
+  - key: JWT_SECRET
+    generate: secret
+    description:
+      en: Signs login sessions. Keep it stable, changing it signs everyone out.
+      zh: 用于签发登录会话。请保持不变，更换后所有人需重新登录。
+  - key: SIG_KEY
+    generate: secret
+    description:
+      en: Key that protects data encrypted by the app (such as stored API keys). Changing it makes that data unreadable.
+      zh: 保护应用内加密数据（如保存的 API 密钥）的密钥。更换后这些数据将无法读取。
+  - key: SIG_SALT
+    generate: secret
+    description:
+      en: Salt used together with SIG_KEY. Changing it makes encrypted data unreadable.
+      zh: 与 SIG_KEY 配合使用的盐值。更换后加密数据将无法读取。
+compose: |
+  services:
+    anythingllm:
+      # AnythingLLM 1.20.0, official image; pinned by manifest digest.
+      image: mintplexlabs/anythingllm@sha256:3e2b7bc8eb0f73a130fc575f1372bd4e7189e399a63c037497fc183c141fc0ae
+      ports: ["3001"]
+      environment:
+        SERVER_PORT: "3001"
+        STORAGE_DIR: /app/server/storage
+        JWT_SECRET: ${JWT_SECRET}
+        SIG_KEY: ${SIG_KEY}
+        SIG_SALT: ${SIG_SALT}
+        DISABLE_TELEMETRY: "true"
+      # The image runs as a non-root user that owns this directory, so a new volume
+      # mounted here takes its ownership.
+      volumes:
+        - anythingllm-storage:/app/server/storage
+      healthcheck:
+        test: ["CMD", "curl", "-f", "http://localhost:3001/api/ping"]
+        # Prisma generate and migrations run before the server listens.
+        start_period: 300s
+      deploy:
+        resources:
+          limits: {cpus: "2", memory: 2G}
+  volumes:
+    anythingllm-storage: {}

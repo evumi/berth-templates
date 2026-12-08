@@ -1,0 +1,99 @@
+id: odoo
+name: Odoo
+icon: odoo
+website: https://www.odoo.com
+description:
+  en: Odoo Community, the open-source business suite (CRM, sales, accounting, inventory and more apps you install from the Apps menu). Records live in a Berth-managed PostgreSQL and uploaded files in the filestore volume. The first start creates the database and installs the base module, which takes several minutes. Sign in as admin with the ADMIN_PASSWORD variable. The database manager is disabled (a managed database gives one database and no create-database right), so there is one database named by Berth. It runs in threaded mode (no worker processes), which also serves the live-update websocket on the same port.
+  zh: Odoo 社区版，开源企业管理套件（CRM、销售、会计、库存等，应用可在“应用”菜单中安装）。业务数据存放在 Berth 托管的 PostgreSQL，上传的文件存放在文件库数据卷。首次启动会创建数据库并安装 base 模块，需要几分钟。用 admin 和变量 ADMIN_PASSWORD 登录。数据库管理页面已禁用（托管数据库只有一个库，且没有建库权限），所以只使用 Berth 创建的这一个数据库。Odoo 以线程模式运行（无工作进程），实时推送所用的 websocket 与网页同端口。
+databases:
+  - name: odoo-postgres
+    kind: postgres
+    env_prefix: PG
+    # psycopg2 keeps one session per Odoo cursor and uses advisory locks and prepared
+    # transactions of its own: only session pooling is safe.
+    pool_mode: session
+    link_to: [odoo]
+rollouts:
+  odoo:
+    # Filestore volume and first-start database initialisation: never run two copies.
+    strategy: recreate
+    health_path: /web/health
+variables:
+  - key: ADMIN_PASSWORD
+    generate: password
+    description:
+      en: Password of the admin user, set when the database is first initialised. Changing it later here has no effect; change it in Odoo.
+      zh: admin 用户的密码，在数据库首次初始化时写入。之后在这里修改不会生效，请在 Odoo 中修改。
+  - key: MASTER_PASSWORD
+    generate: password
+    description:
+      en: Odoo master password (admin_passwd). The database manager is disabled, but Odoo requires a strong value.
+      zh: Odoo 主密码（admin_passwd）。数据库管理页面已禁用，但 Odoo 需要一个强密码。
+compose: |
+  services:
+    odoo:
+      # Odoo 20.0 Community, official image; pinned by manifest digest.
+      image: odoo@sha256:d6055b1c76fab523e9e441c8ce89d8392c634a18f28f604ad4b4d89c9dcff11b
+      # Skip /entrypoint.sh: it reads PORT as the database port and Berth overrides PORT with
+      # the web port. Write the config from the environment, wait for the database, initialise
+      # it once (the managed role cannot create databases, so Odoo cannot do it itself).
+      command:
+        - sh
+        - -c
+        - |
+          cat > /tmp/odoo.conf <<CONF
+          [options]
+          db_host = $$PG_HOST
+          db_port = $$PG_PORT
+          db_user = $$PG_USER
+          db_password = $$PG_PASSWORD
+          db_name = $$PG_NAME
+          dbfilter = ^$$PG_NAME\$$
+          list_db = False
+          admin_passwd = $$MASTER_PASSWORD
+          proxy_mode = True
+          workers = 0
+          max_cron_threads = 1
+          db_maxconn = 24
+          data_dir = /var/lib/odoo
+          http_interface = 0.0.0.0
+          http_port = 8069
+          without_demo = True
+          CONF
+          export ODOO_RC=/tmp/odoo.conf
+          dbq() {
+            python3 -c 'import os,sys,psycopg2
+          c=psycopg2.connect(host=os.environ["PG_HOST"],port=os.environ["PG_PORT"],user=os.environ["PG_USER"],password=os.environ["PG_PASSWORD"],dbname=os.environ["PG_NAME"],connect_timeout=5)
+          cur=c.cursor(); cur.execute(sys.argv[1]); r=cur.fetchone(); print(r[0] if r else "")' "$$1"
+          }
+          until dbq 'select 1' >/dev/null 2>&1; do echo "database not ready, retrying"; sleep 3; done
+          if [ ! -f /var/lib/odoo/.berth-initialised ]; then
+            odoo -i base --stop-after-init --no-http || exit 1
+            odoo shell --no-http <<'PY' || exit 1
+          import os
+          env['res.users'].search([('login', '=', 'admin')]).write({'password': os.environ['ADMIN_PASSWORD']})
+          env.cr.commit()
+          PY
+            touch /var/lib/odoo/.berth-initialised
+          fi
+          exec odoo
+      ports: ["8069"]
+      environment:
+        PG_HOST: ${PG_HOST}
+        PG_PORT: ${PG_PORT}
+        PG_USER: ${PG_USER}
+        PG_PASSWORD: ${PG_PASSWORD}
+        PG_NAME: ${PG_NAME}
+        ADMIN_PASSWORD: ${ADMIN_PASSWORD}
+        MASTER_PASSWORD: ${MASTER_PASSWORD}
+      volumes:
+        # /var/lib/odoo exists in the image and is owned by the odoo user.
+        - odoo-data:/var/lib/odoo
+      healthcheck:
+        # First start installs the base module under gVisor.
+        start_period: 900s
+      deploy:
+        resources:
+          limits: {cpus: "1.5", memory: 1G}
+  volumes:
+    odoo-data: {}

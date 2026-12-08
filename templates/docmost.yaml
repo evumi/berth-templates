@@ -1,0 +1,67 @@
+id: docmost
+name: Docmost
+icon: docmost
+website: https://docmost.com
+description:
+  en: Collaborative wiki and documentation tool with spaces, real-time editing and comments. Pages live in a Berth-managed PostgreSQL database, uploads on a volume, and Redis carries the collaboration state. The first visit shows the workspace setup; the account you create there becomes the owner. Without SMTP configured, invitation and password-reset emails are not sent.
+  zh: 协作式 Wiki 与文档工具，支持空间、实时协同编辑和评论。页面保存在 Berth 托管的 PostgreSQL 中，上传文件保存在数据卷上，Redis 负责协同编辑状态。首次访问会进入工作区设置页，在那里创建的账号即为所有者。未配置 SMTP 时不会发送邀请和重置密码邮件。
+databases:
+  - name: docmost-postgres
+    kind: postgres
+    env_prefix: PG
+    # Migrations and the Kysely pool use prepared statements and advisory locks.
+    pool_mode: session
+    link_to: [docmost]
+  - name: docmost-redis
+    kind: redis
+    env_prefix: REDIS
+    link_to: [docmost]
+rollouts:
+  docmost:
+    # Uploads sit on one volume and migrations run at start: never run two copies.
+    strategy: recreate
+    health_path: /api/health
+variables:
+  - key: APP_SECRET
+    generate: secret
+    description:
+      en: Signs sessions and tokens (Docmost needs at least 32 characters; this is 64). Keep it fixed, changing it signs everyone out.
+      zh: 用于签发会话和令牌（Docmost 要求至少 32 个字符，此处为 64 个）。请保持不变，更换后所有人都会被登出。
+  - key: APP_URL
+    default: ""
+    description:
+      en: Public URL, for example https://docs.example.com. Leave empty to use the public URL assigned by Berth.
+      zh: 公网地址，例如 https://docs.example.com。留空时自动使用 Berth 分配的公网地址。
+compose: |
+  services:
+    docmost:
+      # Docmost 0.98.1 (latest stable release, 2026-12-02), official Docker Hub image.
+      image: docmost/docmost@sha256:8c3a61ab7a70e8101d2b851790cc17fc71b7eb394318e88ccce32d0782e9212c
+      # No shell in the image, so a small node script falls back to Berth's public URL and waits for
+      # the managed databases: their hostnames do not resolve until they have started, and Docmost
+      # exits on its first failed connection.
+      command:
+        - node
+        - -e
+        - "const net=require('net');const w=(h,p)=>new Promise(r=>{const t=()=>{const s=net.connect(Number(p),h);s.on('connect',()=>{s.destroy();r()});s.on('error',()=>{s.destroy();setTimeout(t,2000)})};t()});process.env.APP_URL=process.env.APP_URL||process.env.BERTH_PUBLIC_URL;Promise.all([w(process.env.PG_HOST,process.env.PG_PORT),w(process.env.REDIS_HOST,process.env.REDIS_PORT)]).then(()=>require('/app/apps/server/dist/main'))"
+      ports: ["3000"]
+      environment:
+        APP_URL: ${APP_URL}
+        APP_SECRET: ${APP_SECRET}
+        DATABASE_URL: ${PG_URL}
+        REDIS_URL: ${REDIS_URL}
+        PG_HOST: ${PG_HOST}
+        PG_PORT: ${PG_PORT}
+        PG_PASSWORD: ${PG_PASSWORD}
+        REDIS_HOST: ${REDIS_HOST}
+        REDIS_PORT: ${REDIS_PORT}
+        REDIS_PASSWORD: ${REDIS_PASSWORD}
+        STORAGE_DRIVER: local
+      volumes:
+        # Exists in the image and is owned by the non-root user, so the volume is writable.
+        - docmost-data:/app/data/storage
+      deploy:
+        resources:
+          limits: {cpus: "1", memory: 1G}
+  volumes:
+    docmost-data: {}

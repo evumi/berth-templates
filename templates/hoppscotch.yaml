@@ -1,0 +1,77 @@
+id: hoppscotch
+name: Hoppscotch
+icon: hoppscotch
+website: https://hoppscotch.io
+description:
+  en: Open-source API client (REST, GraphQL, WebSocket, SSE) with team workspaces. The app is at the public URL, the admin dashboard at /admin and the backend at /backend, all behind one address. Users, collections and settings are stored in the managed PostgreSQL. Nobody can sign in until a sign-in method is set up. Open /admin straight after the install and finish the first-run onboarding, where you enter an SMTP server (e-mail sign-in links) and/or Google, GitHub or Microsoft OAuth credentials. Until it is finished that page is open to anyone who reaches the address, so do it at once. Then sign in at /admin with your e-mail address; the first person to sign in becomes the administrator. The app restarts itself once after the first start and after each settings change, which takes about a minute.
+  zh: 开源 API 调试工具（REST、GraphQL、WebSocket、SSE），支持团队工作区。应用在公网地址，管理后台在 /admin，后端在 /backend，共用同一个地址。用户、集合和设置都存放在托管 PostgreSQL 中。在设置好登录方式之前无人能登录。安装后请立即打开 /admin 完成首次引导，在其中填写 SMTP 服务器（邮件登录链接）和/或 Google、GitHub、Microsoft 的 OAuth 凭据。引导完成前，任何能访问该地址的人都可以操作这个页面，所以请马上完成。然后用你的邮箱登录 /admin，第一个登录的人成为管理员。应用在首次启动后以及每次修改设置后都会自行重启一次，约需一分钟。
+databases:
+  - name: hoppscotch-postgres
+    kind: postgres
+    env_prefix: PG
+    # Prisma uses prepared statements and advisory locks for its migrations.
+    pool_mode: session
+    link_to: [hoppscotch]
+rollouts:
+  hoppscotch:
+    # Migrations run at start-up and the app keeps per-process state: never run two copies.
+    strategy: recreate
+    health_path: /backend/ping
+variables:
+  - key: HOPPSCOTCH_URL
+    default: ""
+    description:
+      en: Public HTTPS address of this service (the domain Berth assigns or yours), without a trailing slash. Leave empty to use the one Berth assigned. Links in e-mails, CORS and the app's own API addresses are built from it.
+      zh: 本服务的公网 HTTPS 地址（Berth 分配的域名或自定义域名），末尾不带斜杠。留空则使用 Berth 分配的地址。邮件中的链接、CORS 和应用自身的 API 地址都由它生成。
+  - key: HOPPSCOTCH_ENCRYPTION_SECRET
+    generate: secret
+    description:
+      en: Secret that encrypts stored credentials in the database; its first 32 characters are used. Keep it unchanged; a different value cannot read existing data.
+      zh: 用于加密数据库中已保存凭据的密钥，取其前 32 个字符。请保持不变，换了之后无法读取已有数据。
+compose: |
+  services:
+    hoppscotch:
+      # Hoppscotch Community Edition 2026.11.1, official all-in-one image; pinned by manifest digest.
+      image: hoppscotch/hoppscotch@sha256:a4d0b2292289cee5f182a0952e291df9705834b9124a0423361da5b1807fd3fd
+      # Same start as upstream's compose file (migrate, then the all-in-one runner), plus:
+      # the public URL and its derived addresses (Berth cannot template them), the 32-character
+      # data key cut from a longer secret, PORT back to 8080 for the backend behind the
+      # built-in Caddy (Berth overwrites PORT with the published port 80), and a retry loop
+      # because the database hostname does not resolve until the database has started. The app
+      # exits with code 0 on its first start and after every settings change in the admin
+      # dashboard, expecting a restart policy (upstream's compose has restart: unless-stopped);
+      # Berth only restarts non-zero exits, so the loop does that. Its Caddy and static server
+      # outlive it and are stopped first. A non-zero exit still ends the container.
+      command:
+        - sh
+        - -c
+        - |
+          b="$${HOPPSCOTCH_URL:-$$BERTH_PUBLIC_URL}"; b="$${b%/}"
+          export PORT=8080
+          export VITE_BASE_URL="$$b" VITE_SHORTCODE_BASE_URL="$$b" VITE_ADMIN_URL="$$b/admin"
+          export VITE_BACKEND_GQL_URL="$$b/backend/graphql" VITE_BACKEND_API_URL="$$b/backend/v1"
+          export VITE_BACKEND_WS_URL="ws$${b#http}/backend/graphql" WHITELISTED_ORIGINS="$$b"
+          export DATA_ENCRYPTION_KEY="$$(printf '%.32s' "$$HOPPSCOTCH_ENCRYPTION_SECRET")"
+          until pnpm exec prisma migrate deploy; do echo "database not ready, retrying in 5 s"; sleep 5; done
+          while :; do
+            node /usr/src/app/aio_run.mjs
+            rc=$$?
+            [ "$$rc" -eq 0 ] || exit "$$rc"
+            echo "Hoppscotch stopped itself to reload its settings; starting it again"
+            pkill -x caddy; pkill -x webapp-server; sleep 2
+          done
+      ports: ["80"]
+      environment:
+        HOPPSCOTCH_URL: ${HOPPSCOTCH_URL}
+        HOPPSCOTCH_ENCRYPTION_SECRET: ${HOPPSCOTCH_ENCRYPTION_SECRET}
+        DATABASE_URL: ${PG_URL}
+        # One address for app, admin (/admin) and backend (/backend) instead of three ports.
+        ENABLE_SUBPATH_BASED_ACCESS: "true"
+        # Berth's ingress appends the real client address to X-Forwarded-For.
+        TRUST_PROXY: "true"
+      healthcheck:
+        test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost:80/backend/ping"]
+        start_period: 300s
+      deploy:
+        resources:
+          limits: {cpus: "1", memory: 1G}

@@ -1,0 +1,68 @@
+id: listmonk
+name: listmonk
+icon: listmonk
+website: https://listmonk.app
+description:
+  en: Self-hosted newsletter and mailing list manager with a web console, campaigns, templates and analytics. Subscribers, lists and campaigns live in a Berth-managed PostgreSQL database; uploaded media sits on a volume. The first start installs the schema and creates the administrator from LISTMONK_ADMIN_USER and LISTMONK_ADMIN_PASSWORD (the password is in the variables; members and owners can reveal it). After signing in, set Settings > General > Root URL to the public address and add your SMTP server under Settings > SMTP, otherwise no mail can be sent.
+  zh: 自托管的邮件订阅和新闻通讯管理工具，带管理后台、群发活动、模板和统计。订阅者、列表和活动保存在 Berth 托管的 PostgreSQL 中，上传的媒体文件保存在存储卷里。首次启动会自动建表，并用 LISTMONK_ADMIN_USER 和 LISTMONK_ADMIN_PASSWORD 创建管理员（密码在变量里，成员和所有者可查看）。登录后请在 设置 > 常规 中把 Root URL 改为公网地址，并在 设置 > SMTP 中添加邮件服务器，否则无法发信。
+databases:
+  - name: listmonk-postgres
+    kind: postgres
+    env_prefix: PG
+    # Upstream uses plain connections with prepared statements; keep them session-affine.
+    pool_mode: session
+    link_to: [listmonk]
+rollouts:
+  listmonk:
+    # Uploads share one volume: never run two copies.
+    strategy: recreate
+    health_path: /health
+variables:
+  - key: LISTMONK_ADMIN_USER
+    default: "admin"
+    description:
+      en: Username of the first super administrator, created on the first start only.
+      zh: 首个超级管理员的用户名，仅在首次启动时创建。
+  - key: LISTMONK_ADMIN_PASSWORD
+    generate: password
+    description:
+      en: Password of the first super administrator, used on the first start only. Change it in the console afterwards if you like; later edits here have no effect.
+      zh: 首个超级管理员的密码，仅首次启动时使用。之后可在后台修改，再改这里不会生效。
+compose: |
+  services:
+    listmonk:
+      # listmonk v6.2.0 (latest stable release, 2026-06-26; v7 is still a beta), official image.
+      image: listmonk/listmonk@sha256:f535d59e14991337a9f2d570273685378ae86b0d7698c3e00da444e3bc205286
+      # Same sequence as upstream's compose: install the schema once (--idempotent), apply any
+      # pending migrations, then serve. Berth starts the app and its database at the same moment
+      # and the database hostname does not resolve until it is up, so wait for it first.
+      command:
+        - sh
+        - -c
+        - >-
+          until nc -z "$$PG_HOST" "$$PG_PORT"; do sleep 2; done;
+          export LISTMONK_db__host="$$PG_HOST" LISTMONK_db__port="$$PG_PORT"
+          LISTMONK_db__user="$$PG_USER" LISTMONK_db__password="$$PG_PASSWORD"
+          LISTMONK_db__database="$$PG_NAME";
+          ./listmonk --install --idempotent --yes --config '' &&
+          ./listmonk --upgrade --yes --config '' &&
+          exec ./listmonk --config ''
+      ports: ["9000"]
+      environment:
+        PG_HOST: ${PG_HOST}
+        PG_PORT: ${PG_PORT}
+        PG_USER: ${PG_USER}
+        PG_PASSWORD: ${PG_PASSWORD}
+        PG_NAME: ${PG_NAME}
+        LISTMONK_app__address: 0.0.0.0:9000
+        LISTMONK_db__ssl_mode: disable
+        LISTMONK_ADMIN_USER: ${LISTMONK_ADMIN_USER}
+        LISTMONK_ADMIN_PASSWORD: ${LISTMONK_ADMIN_PASSWORD}
+        TZ: Etc/UTC
+      volumes:
+        - listmonk-uploads:/listmonk/uploads
+      deploy:
+        resources:
+          limits: {cpus: "1", memory: 512M}
+  volumes:
+    listmonk-uploads: {}

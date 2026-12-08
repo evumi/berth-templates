@@ -1,0 +1,43 @@
+id: casdoor
+name: Casdoor
+icon: casdoor
+website: https://casdoor.org
+description:
+  en: Identity and access management with single sign-on (OAuth 2.0, OIDC, SAML, CAS, LDAP). Organizations, users and applications are stored in an SQLite database on a volume. Sign in at the public URL as the built-in organization's administrator "admin" with the password below (set on first start only; change it in the console afterwards). Without the variable Casdoor would leave the admin password empty and let the first visitor set it, so keep it filled in. Mail and SMS providers are configured in the console.
+  zh: 身份与访问管理服务，支持单点登录（OAuth 2.0、OIDC、SAML、CAS、LDAP）。组织、用户和应用都存放在数据卷上的 SQLite 数据库中。用内置组织的管理员 "admin" 和下面的密码登录公网地址（仅在首次启动时设置，之后请在控制台中修改）。如果不设置该变量，Casdoor 会让 admin 密码为空，由第一个访问者来设置，所以请保持填写。邮件和短信服务商在控制台中配置。
+rollouts:
+  casdoor:
+    # One writer for the SQLite file, and sessions are kept in local files: one copy only.
+    strategy: recreate
+    health_path: /api/health
+variables:
+  - key: CASDOOR_ADMIN_PASSWORD
+    generate: password
+    description:
+      en: Initial password of the built-in administrator "admin" (organization built-in). Used only when Casdoor first creates the account; changing it later has no effect, change it in the console instead.
+      zh: 内置管理员 "admin"（built-in 组织）的初始密码。仅在 Casdoor 首次创建该账号时使用，之后修改此变量不会生效，请在控制台里修改。
+compose: |
+  services:
+    casdoor:
+      # Casdoor v4.34.0, official image; pinned by manifest digest.
+      image: casbin/casdoor@sha256:56c0c35faf8ad48109357a9eda930266abb6a65a01770727399797e06c3230bd
+      ports: ["8000"]
+      environment:
+        # Casdoor reads these keys from the environment before app.conf, which cannot be mounted.
+        # SQLite, not the managed PostgreSQL: the image's entrypoint is the bare binary, which
+        # panics on its first failed database lookup, and Berth starts it before the database
+        # exists. /logs is the one directory in the image owned by its non-root user.
+        driverName: sqlite3
+        dataSourceName: file:/logs/casdoor.db?_pragma=busy_timeout(15000)
+        dbName: casdoor
+        initAdminPassword: ${CASDOOR_ADMIN_PASSWORD}
+        # The shipped app.conf says dev (Swagger UI, extra logging).
+        BEEGO_RUNMODE: prod
+        # Without "origin" the issuer and links come from the request Host, https for a dotted name.
+      volumes:
+        - casdoor-data:/logs
+      deploy:
+        resources:
+          limits: {cpus: "1", memory: 512M}
+  volumes:
+    casdoor-data: {}

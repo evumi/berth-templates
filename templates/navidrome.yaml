@@ -1,0 +1,29 @@
+id: navidrome
+name: Navidrome
+icon: navidrome
+website: https://www.navidrome.org
+description:
+  en: Music streaming server with a web player and Subsonic-compatible apps. Its database lives on one volume and the music library on another. Berth has no host folders, so add music by uploading it into the music volume (mounted at /music) from the service terminal; Navidrome's file watcher picks up new files within seconds, and Scan now in the web UI forces a rescan. The first account created on the sign-in page becomes the administrator.
+  zh: 音乐流媒体服务器，带网页播放器并兼容 Subsonic 客户端。数据库和音乐库各放在一个卷中。Berth 不支持宿主机目录，需要通过服务终端把音乐文件放入音乐卷（挂载在 /music），Navidrome 的文件监视会在几秒内发现新文件，也可在网页中点击立即扫描。首次打开登录页时创建的账户即为管理员。
+rollouts:
+  navidrome:
+    # SQLite database with a single writer: never run two copies.
+    strategy: recreate
+    health_path: /ping
+compose: |
+  services:
+    navidrome:
+      # Navidrome v0.65.0, official image; pinned by manifest digest.
+      image: deluan/navidrome@sha256:9e53a54af883627d7c4ca54a7a11c804e4b89844544eb715656fa93badce0ce4
+      ports: ["4533"]
+      environment:
+        ND_LOGLEVEL: info
+      volumes:
+        - navidrome-data:/data
+        - navidrome-music:/music
+      deploy:
+        resources:
+          limits: {cpus: "1", memory: 512M}
+  volumes:
+    navidrome-data: {}
+    navidrome-music: {}

@@ -1,0 +1,60 @@
+id: shlink
+name: Shlink
+icon: shlink
+website: https://shlink.io
+description:
+  en: Shlink, a self-hosted URL shortener with visit statistics. Short URLs and visits live in a Berth-managed PostgreSQL database. Set SHLINK_DEFAULT_DOMAIN to this service's public host name (no scheme, for example links.example.com, or the host of the address Berth assigns). The first API key is the generated INITIAL_API_KEY variable; use it as the X-Api-Key header of the REST API at /rest/v3, or paste it into a Shlink web client. There is no built-in web UI. Visitor locations are off until you fill SHLINK_GEOLITE_LICENSE_KEY, and visitor IP addresses are stored anonymised.
+  zh: Shlink，自托管短链接服务，带访问统计。短链接和访问记录保存在 Berth 托管的 PostgreSQL 中。请把 SHLINK_DEFAULT_DOMAIN 设为本服务的公网域名（不带协议，例如 links.example.com，或 Berth 分配地址中的域名）。首个 API 密钥就是自动生成的 INITIAL_API_KEY 变量，作为 REST API（/rest/v3）的 X-Api-Key 请求头使用，也可填入 Shlink 的网页客户端。本服务没有内置网页界面。填写 SHLINK_GEOLITE_LICENSE_KEY 之前不记录访客地理位置，访客 IP 以匿名化方式保存。
+databases:
+  - name: shlink-postgres
+    kind: postgres
+    env_prefix: DB
+    # Doctrine/PDO sends no unsupported startup parameters; session mode is the safe default.
+    pool_mode: session
+    link_to: [shlink]
+rollouts:
+  shlink:
+    # Runs the schema migration on every start; keep a single copy while it does.
+    strategy: recreate
+    health_path: /rest/health
+variables:
+  - key: SHLINK_DEFAULT_DOMAIN
+    required: true
+    description:
+      en: Host name short links are served from, without scheme or path (for example links.example.com). Must match the public address of this service.
+      zh: 短链接使用的域名，不带协议和路径（例如 links.example.com），须与本服务的公网地址一致。
+  - key: INITIAL_API_KEY
+    generate: secret
+    description:
+      en: First REST API key, sent as the X-Api-Key header. Anyone holding it can manage every short URL.
+      zh: 首个 REST API 密钥，作为 X-Api-Key 请求头发送。持有它的人可以管理所有短链接。
+  - key: SHLINK_GEOLITE_LICENSE_KEY
+    default: ""
+    description:
+      en: Optional MaxMind GeoLite2 license key. When set, Shlink downloads the GeoLite2 database at start and records the country and city of visits.
+      zh: 可选的 MaxMind GeoLite2 许可证密钥。填写后 Shlink 启动时下载 GeoLite2 数据库，并记录访问的国家和城市。
+compose: |
+  services:
+    shlink:
+      # Shlink 5.1.9 (RoadRunner runtime), official image; pinned by manifest digest.
+      image: shlinkio/shlink@sha256:248d38c8d7fdba90d9e0c3c7ea9e73ef73ec9f54f7f46faf8f369153cc889aab
+      ports: ["8080"]
+      environment:
+        DEFAULT_DOMAIN: ${SHLINK_DEFAULT_DOMAIN}
+        IS_HTTPS_ENABLED: "true"
+        INITIAL_API_KEY: ${INITIAL_API_KEY}
+        GEOLITE_LICENSE_KEY: ${SHLINK_GEOLITE_LICENSE_KEY}
+        DB_DRIVER: postgres
+        DB_HOST: ${DB_HOST}
+        DB_PORT: ${DB_PORT}
+        DB_USER: ${DB_USER}
+        DB_PASSWORD: ${DB_PASSWORD}
+        DB_NAME: ${DB_NAME}
+        # Berth's ingress terminates TLS and appends the client address to X-Forwarded-For;
+        # the node hop in front of the container is in 10.0.0.0/8.
+        TRUSTED_PROXIES: "10.0.0.0/8"
+      healthcheck:
+        start_period: 300s
+      deploy:
+        resources:
+          limits: {cpus: "1", memory: 512M}

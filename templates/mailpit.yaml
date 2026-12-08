@@ -1,0 +1,48 @@
+id: mailpit
+name: Mailpit
+icon: mailpit
+website: https://mailpit.axllent.org
+description:
+  en: Email testing tool with a web inbox, a REST API and an SMTP sink that catches every message and delivers none. Messages are kept in SQLite on a volume. The web UI and API are public behind a username and password. SMTP (mailpit:1025) is reachable only by other services in the same Berth project, so point their mail settings there; no login or TLS is needed.
+  zh: 邮件测试工具，带网页收件箱、REST API 和 SMTP 接收端：收下所有邮件但不会真正投递。邮件存放在卷上的 SQLite 中。网页和 API 公开，需用户名和密码登录。SMTP（mailpit:1025）只有同一 Berth 项目里的其他服务能访问，请把它们的邮件设置指向该地址，无需登录和 TLS。
+rollouts:
+  mailpit:
+    # One SQLite database with a single writer: never run two copies.
+    strategy: recreate
+    health_path: /livez
+variables:
+  - key: MP_UI_USER
+    default: "mailpit"
+    description:
+      en: Username for the web UI and API.
+      zh: 网页和 API 的登录用户名。
+  - key: MP_UI_PASSWORD
+    generate: password
+    description:
+      en: Password for the web UI and API. Members and owners can reveal it in Berth.
+      zh: 网页和 API 的登录密码。成员和所有者可在 Berth 变量页查看。
+  - key: MP_MAX_MESSAGES
+    default: "5000"
+    description:
+      en: Number of messages kept before the oldest are deleted.
+      zh: 最多保留的邮件数，超出后删除最旧的。
+compose: |
+  services:
+    mailpit:
+      # Mailpit v1.34.1, official image; pinned by manifest digest. The image has no shell.
+      image: axllent/mailpit@sha256:1c0beb8db617aa61841cfcbb166529a6c246f606059038e3b0bf08d609fbfb3d
+      # 8025 is the web UI and API and is public; 1025 (SMTP) is internal to the project.
+      ports: ["8025"]
+      expose: ["1025"]
+      environment:
+        MP_DATABASE: /data/mailpit.db
+        MP_UI_AUTH: ${MP_UI_USER}:${MP_UI_PASSWORD}
+        MP_MAX_MESSAGES: ${MP_MAX_MESSAGES}
+        MP_DISABLE_VERSION_CHECK: "true"
+      volumes:
+        - mailpit-data:/data
+      deploy:
+        resources:
+          limits: {cpus: "0.5", memory: 512M}
+  volumes:
+    mailpit-data: {}

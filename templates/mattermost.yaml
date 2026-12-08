@@ -1,0 +1,54 @@
+id: mattermost
+name: Mattermost
+icon: mattermost
+website: https://mattermost.com
+description:
+  en: Team chat with channels, threads, file sharing and integrations (Team Edition, open source). Messages and settings live in a Berth-managed PostgreSQL database; uploaded files, the config file and plugins sit on volumes. The first user to sign up through the web page becomes the system administrator, so create your account right after deploying. Mail notifications need an SMTP server set under System Console > Environment > SMTP; mobile push goes through Mattermost's hosted test server only if you enable it.
+  zh: 团队聊天工具（开源 Team Edition），支持频道、讨论串、文件共享和集成。消息和设置保存在 Berth 托管的 PostgreSQL 中，上传文件、配置文件和插件保存在存储卷里。通过网页注册的第一个用户会成为系统管理员，部署后请立即创建账号。邮件通知需要在 系统控制台 > 环境 > SMTP 中配置邮件服务器；移动端推送默认不启用。
+databases:
+  - name: mattermost-postgres
+    kind: postgres
+    env_prefix: PG
+    # Mattermost uses prepared statements and advisory locks for migrations.
+    pool_mode: session
+    link_to: [mattermost]
+rollouts:
+  mattermost:
+    # Files, config.json and plugins sit on volumes with a single writer: never run two copies.
+    strategy: recreate
+    health_path: /api/v4/system/ping
+variables:
+  - key: MM_SERVICESETTINGS_SITEURL
+    required: true
+    description:
+      en: Public HTTPS address of this service (the domain Berth assigns or yours), without a trailing slash. Used in links, e-mail and OAuth redirects.
+      zh: 本服务的公网 HTTPS 地址（Berth 分配的域名或自定义域名），末尾不要加斜杠。用于链接、邮件和 OAuth 回调。
+compose: |
+  services:
+    mattermost:
+      # Mattermost Team Edition 12.1.1 (latest stable release, 2026-12-01; 12.2 is still a release candidate).
+      image: mattermost/mattermost-team-edition@sha256:f27a03a3a2ef808fb9c82b95ee22a4b9fc6466b423812202f6831307e6336434
+      # No `command` wrapper: a `/bin/sh -c` command fails to start this image under Berth,
+      # so the site URL is a required variable instead of a fallback to BERTH_PUBLIC_URL.
+      ports: ["8065"]
+      environment:
+        PG_HOST: ${PG_HOST}
+        PG_PORT: ${PG_PORT}
+        PG_PASSWORD: ${PG_PASSWORD}
+        MM_SQLSETTINGS_DRIVERNAME: postgres
+        MM_SQLSETTINGS_DATASOURCE: ${PG_URL}
+        MM_SERVICESETTINGS_SITEURL: ${MM_SERVICESETTINGS_SITEURL}
+        MM_LOGSETTINGS_ENABLEDIAGNOSTICS: "false"
+      volumes:
+        - mattermost-data:/mattermost/data
+        - mattermost-config:/mattermost/config
+        - mattermost-plugins:/mattermost/plugins
+        - mattermost-client-plugins:/mattermost/client/plugins
+      deploy:
+        resources:
+          limits: {cpus: "2", memory: 1536M}
+  volumes:
+    mattermost-data: {}
+    mattermost-config: {}
+    mattermost-plugins: {}
+    mattermost-client-plugins: {}

@@ -1,0 +1,40 @@
+id: siyuan
+name: SiYuan
+icon: siyuan
+website: https://b3log.org/siyuan
+description:
+  en: Privacy-first block-based note-taking and knowledge base (SiYuan, 思源笔记) served as a web app. Notebooks, documents and assets live in one workspace on a volume. Sign in with the access auth code variable (the lock-screen password); anyone who has it can read and change every note.
+  zh: 注重隐私的块级笔记与知识库（思源笔记），以 Web 应用方式提供服务。笔记本、文档和资源都保存在数据卷上的同一个工作空间里。用访问授权码变量（即锁屏密码）登录；任何知道它的人都能查看和修改全部笔记。
+rollouts:
+  siyuan:
+    # One workspace with a single writer: never run two copies.
+    strategy: recreate
+    health_path: /api/system/version
+variables:
+  - key: SIYUAN_ACCESS_AUTH_CODE
+    generate: password
+    description:
+      en: Access auth code (lock-screen password) for the web UI and API. Stays the same across restarts.
+      zh: Web 界面和 API 的访问授权码（锁屏密码），重启后保持不变。
+compose: |
+  services:
+    siyuan:
+      # SiYuan v3.8.12 (latest stable release, 2026-12), official Docker Hub image.
+      image: b3log/siyuan@sha256:3e1b65ce633e437fed4ed440367d0dc316039b02d4554a47bdda16790b6a973d
+      # Since 3.7 the serve subcommand is explicit. The entrypoint starts as root, fixes the
+      # ownership of the workspace volume and then drops to PUID:PGID. The auth code comes from the
+      # environment (SIYUAN_ACCESS_AUTH_CODE), so it is not on the command line.
+      command: ["serve", "--workspace=/siyuan/workspace"]
+      ports: ["6806"]
+      environment:
+        PUID: "1000"
+        PGID: "1000"
+        TZ: Etc/UTC
+        SIYUAN_ACCESS_AUTH_CODE: ${SIYUAN_ACCESS_AUTH_CODE}
+      volumes:
+        - siyuan-workspace:/siyuan/workspace
+      deploy:
+        resources:
+          limits: {cpus: "1", memory: 1G}
+  volumes:
+    siyuan-workspace: {}

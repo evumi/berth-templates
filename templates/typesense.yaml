@@ -1,0 +1,41 @@
+id: typesense
+name: Typesense
+icon: typesense
+website: https://typesense.org
+description:
+  en: Fast typo-tolerant search engine with an HTTP API. Collections and documents live on a volume (the index is also held in memory, so size the memory limit to your data). Every request needs the generated API key in the X-TYPESENSE-API-KEY header; it is the admin key. Create scoped search-only keys with the keys API for browsers.
+  zh: 快速、支持拼写容错的搜索引擎，提供 HTTP API。集合和文档保存在数据卷中（索引同时驻留内存，请按数据量调整内存上限）。所有请求都要在 X-TYPESENSE-API-KEY 请求头中带上生成的 API 密钥，它是管理员密钥。给浏览器使用时，请通过 keys API 创建仅限搜索的受限密钥。
+rollouts:
+  typesense:
+    # One data directory with a single writer: never run two copies.
+    strategy: recreate
+    health_path: /health
+variables:
+  - key: TYPESENSE_API_KEY
+    generate: secret
+    description:
+      en: Admin API key, sent in the X-TYPESENSE-API-KEY header. It stays the same across restarts.
+      zh: 管理员 API 密钥，放在 X-TYPESENSE-API-KEY 请求头中发送，重启后保持不变。
+  - key: TYPESENSE_ENABLE_CORS
+    default: "true"
+    description:
+      en: true lets browsers call the API from other sites (needed for search-as-you-type in a web page); set false to allow only server-side calls.
+      zh: true 表示允许浏览器从其他网站直接调用 API（网页即时搜索需要），设为 false 则只允许服务端调用。
+compose: |
+  services:
+    typesense:
+      # Typesense 30.2, official image; pinned by manifest digest. The binary reads
+      # TYPESENSE_* variables, so the API key stays out of the command line.
+      image: typesense/typesense@sha256:610f2d34b1f93d00762869da2c67736775e5798d19a2c8b91b014b8a0cc1e110
+      ports: ["8108"]
+      environment:
+        TYPESENSE_API_KEY: ${TYPESENSE_API_KEY}
+        TYPESENSE_ENABLE_CORS: ${TYPESENSE_ENABLE_CORS}
+        TYPESENSE_DATA_DIR: /data
+      volumes:
+        - typesense-data:/data
+      deploy:
+        resources:
+          limits: {cpus: "1", memory: 1G}
+  volumes:
+    typesense-data: {}

@@ -1,0 +1,57 @@
+id: litellm
+name: LiteLLM Proxy
+icon: litellm
+website: https://github.com/BerriAI/litellm
+description:
+  en: OpenAI-format gateway in front of 100+ model providers, with virtual keys, budgets and spend tracking. Keys, models and spend live in the managed PostgreSQL. Sign in to the admin UI at <public URL>/ui with username admin and the master key (sk- followed by the LITELLM_MASTER_KEY value) as the password, then add models and create virtual keys.
+  zh: 兼容 OpenAI 格式的统一网关，对接 100 多家模型服务商，支持虚拟密钥、预算和用量统计。密钥、模型和用量数据保存在托管 PostgreSQL 中。首次登录：打开 <公网地址>/ui，用户名 admin，密码是主密钥（sk- 加上 LITELLM_MASTER_KEY 的值），然后添加模型并创建虚拟密钥。
+databases:
+  - name: litellm-postgres
+    kind: postgres
+    env_prefix: PG
+    # Prisma uses prepared statements and advisory locks for migrations.
+    pool_mode: session
+    link_to: [litellm]
+rollouts:
+  litellm:
+    # Schema migrations run at startup: never run two versions at once.
+    strategy: recreate
+    health_path: /health/liveliness
+variables:
+  - key: LITELLM_MASTER_KEY
+    generate: secret
+    description:
+      en: Admin API key and UI password. LiteLLM requires it to start with sk-, so the proxy uses "sk-" followed by this value (a value already starting with sk- is used as is). Keep it fixed; it also encrypts the model credentials stored in the database.
+      zh: 管理员 API 密钥，也是管理页密码。LiteLLM 要求以 sk- 开头，因此实际密钥是 "sk-" 加上此值（已以 sk- 开头的值原样使用）。请保持不变，数据库中保存的模型凭据也由它加密。
+  - key: LITELLM_SALT_KEY
+    generate: secret
+    description:
+      en: Encrypts provider API keys saved in the database. Never change it after adding models, or they cannot be decrypted.
+      zh: 加密数据库中保存的模型服务商密钥。添加模型后切勿更改，否则无法解密。
+compose: |
+  services:
+    litellm:
+      # LiteLLM v1.112.3 (latest stable release on 2026-12-08), official GHCR image.
+      image: ghcr.io/berriai/litellm@sha256:316c6ca078b508527a05db43293262aef49b13b1e018259c7628bfc9f5c25799
+      # The entrypoint runs any unknown first word as is; the wrapper only adds the sk- prefix.
+      command:
+        - sh
+        - -c
+        - |
+          case "$$LITELLM_MASTER_KEY" in sk-*) ;; *) export LITELLM_MASTER_KEY="sk-$$LITELLM_MASTER_KEY" ;; esac
+          exec litellm --host 0.0.0.0 --port 4000
+      ports: ["4000"]
+      environment:
+        DATABASE_URL: ${PG_URL}
+        LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY}
+        LITELLM_SALT_KEY: ${LITELLM_SALT_KEY}
+        STORE_MODEL_IN_DB: "True"
+        DISABLE_SCHEMA_UPDATE: "false"
+        LITELLM_MODE: PRODUCTION
+        ANONYMIZED_TELEMETRY: "False"
+      healthcheck:
+        start_period: 300s
+        test: ["CMD-SHELL", "wget -q -T 5 -O /dev/null http://localhost:4000/health/liveliness || exit 1"]
+      deploy:
+        resources:
+          limits: {cpus: "1", memory: 2G}

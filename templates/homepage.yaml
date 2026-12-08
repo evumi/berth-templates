@@ -1,0 +1,45 @@
+id: homepage
+name: Homepage
+icon: homepage
+website: https://gethomepage.dev
+description:
+  en: Customisable start page with service tiles, bookmarks and widgets, configured by YAML files kept in the volume (settings.yaml, services.yaml, bookmarks.yaml, widgets.yaml). It starts with example content; edit the files from the service terminal in the Berth console (for example with cat or tee) and the page reloads them on its own. There is no login. Docker and Kubernetes auto-discovery are not available on Berth because containers get no engine socket; list services by hand.
+  zh: 可自定义的起始页，提供服务入口、书签和小组件，由数据卷中的 YAML 文件配置（settings.yaml、services.yaml、bookmarks.yaml、widgets.yaml）。初始内容是示例，请在 Berth 控制台的服务终端里编辑这些文件（例如用 cat 或 tee 写入），页面会自动重新读取。应用本身没有登录。Berth 不给容器提供引擎套接字，因此无法使用 Docker、Kubernetes 自动发现，请手动添加服务条目。
+rollouts:
+  homepage:
+    # Config files in one volume with a single writer.
+    strategy: recreate
+    # No health_path: Berth's HTTP probe sends the node address as Host, which Homepage rejects
+    # (even on /api/healthcheck), so Berth checks that port 3000 accepts connections instead.
+variables:
+  - key: HOMEPAGE_ALLOWED_HOSTS
+    default: ""
+    description:
+      en: Host names the page may be opened under, comma separated, for example home.example.com. Leave empty to use this service's Berth address; set it when you add a custom domain.
+      zh: 允许访问本页的主机名，逗号分隔，例如 home.example.com。留空则使用 Berth 分配的地址；添加自定义域名后在此填写。
+compose: |
+  services:
+    homepage:
+      # Homepage v2.9.1, official image; pinned by manifest digest.
+      image: ghcr.io/gethomepage/homepage@sha256:62d91aa40aaa6ce04facb0d378d683f0b1e1b55c5d529153ecf589d87e5fd35e
+      # Homepage rejects requests whose Host is not in HOMEPAGE_ALLOWED_HOSTS. The default is the
+      # host of $BERTH_PUBLIC_URL; the TCP health check does not send a Host header.
+      command:
+        - /bin/sh
+        - -c
+        - |
+          if [ -z "$${HOMEPAGE_ALLOWED_HOSTS}" ]; then
+            h="$${BERTH_PUBLIC_URL#*://}"
+            export HOMEPAGE_ALLOWED_HOSTS="$${h%%/*}"
+          fi
+          exec node server.js
+      ports: ["3000"]
+      environment:
+        HOMEPAGE_ALLOWED_HOSTS: ${HOMEPAGE_ALLOWED_HOSTS}
+      volumes:
+        - homepage-config:/app/config
+      deploy:
+        resources:
+          limits: {cpus: "1", memory: 512M}
+  volumes:
+    homepage-config: {}

@@ -1,0 +1,35 @@
+id: rsshub
+name: RSSHub
+icon: rsshub
+website: https://github.com/DIYgod/RSSHub
+description:
+  en: >-
+    Turns sites without a feed into RSS/Atom feeds with thousands of ready-made routes (open /, then build feed URLs such as /github/issue/DIYgod/RSSHub). Stateless: the cache lives in memory and is lost on restart, there is no database. The instance is open to anyone who can reach it; set ACCESS_KEY to require a key. This is the standard image without the bundled browser, so routes that need a headless browser (Puppeteer) do not work, and routes that need a third-party token need their own settings, which this template does not expose.
+  zh: >-
+    把没有订阅源的网站变成 RSS/Atom 订阅，内置数千条现成路由（打开首页后按路由拼出订阅地址，如 /github/issue/DIYgod/RSSHub）。无状态：缓存只在内存中，重启即清空，不使用数据库。任何能访问该地址的人都可以使用，如需限制请设置 ACCESS_KEY。使用的是不含浏览器的标准镜像，依赖无头浏览器（Puppeteer）的路由无法使用；需要第三方令牌的路由还需额外配置，本模板未提供这些变量。
+rollouts:
+  rsshub:
+    # No volume and no state: the new copy can overlap the old one.
+    strategy: bluegreen
+    # With ACCESS_KEY set /healthz answers 403; the home page is always open.
+    health_path: /
+variables:
+  - key: ACCESS_KEY
+    default: ""
+    description:
+      en: Optional access key. When set, every feed needs ?key=<key> (or ?code=<md5 of path + key>); only the home page stays open. Leave empty for an open instance.
+      zh: 可选的访问密钥。设置后所有订阅地址都需要带 ?key=<密钥>（或 ?code=<路径加密钥的 md5>），仅首页仍可访问。留空表示不限制访问。
+compose: |
+  services:
+    rsshub:
+      # RSSHub 2026-12-08 (54b31f3f), the standard image (not chromium-bundled); pinned by manifest digest.
+      image: diygod/rsshub@sha256:4c80d209bace846cf8a18ab3d81e0e11ab2a2c8bcbdc6cbd6b46253cd48db0fd
+      ports: ["1200"]
+      environment:
+        NODE_ENV: production
+        # In-memory cache: no Redis needed for a single instance.
+        CACHE_TYPE: memory
+        ACCESS_KEY: ${ACCESS_KEY}
+      deploy:
+        resources:
+          limits: {cpus: "1", memory: 768M}

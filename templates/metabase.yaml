@@ -1,0 +1,43 @@
+id: metabase
+name: Metabase
+icon: metabase
+website: https://www.metabase.com
+description:
+  en: Open-source business intelligence and dashboards. Its application data (users, questions, dashboards, saved connections) lives in a Berth-managed PostgreSQL database. The first start takes a few minutes while Metabase migrates the database; open the public URL afterwards and the setup wizard creates the first administrator. This is the open-source edition.
+  zh: 开源商业智能与数据看板工具。应用数据（用户、问题、看板、已保存的数据源连接）存放在 Berth 托管的 PostgreSQL 中。首次启动需要几分钟完成数据库迁移，之后打开公网地址，按安装向导创建第一个管理员。此为开源版。
+databases:
+  - name: metabase-postgres
+    kind: postgres
+    env_prefix: PG
+    # Metabase uses Liquibase, which takes advisory locks.
+    pool_mode: session
+    link_to: [metabase]
+rollouts:
+  metabase:
+    strategy: recreate
+    health_path: /api/health
+variables:
+  - key: MB_ENCRYPTION_SECRET_KEY
+    generate: secret
+    description:
+      en: Encrypts the database credentials Metabase stores for your data sources. Keep it unchanged; losing it makes saved connections unreadable.
+      zh: 用于加密 Metabase 所保存的数据源连接凭据。请勿更改，丢失后已保存的连接将无法读取。
+compose: |
+  services:
+    metabase:
+      # Metabase OSS v0.65.8, official image; pinned by manifest digest.
+      image: metabase/metabase@sha256:6ae46d8f7719fd38098cdd79183ded16efe364a74b877dbccad4557396cb32a4
+      ports: ["3000"]
+      environment:
+        MB_DB_TYPE: postgres
+        MB_DB_CONNECTION_URI: ${PG_URL}
+        MB_ENCRYPTION_SECRET_KEY: ${MB_ENCRYPTION_SECRET_KEY}
+        # A fixed heap that leaves room for metaspace and threads inside the limit.
+        JAVA_OPTS: "-Xmx1g -Xms512m"
+        MB_JETTY_HOST: 0.0.0.0
+      healthcheck:
+        start_period: 600s
+        test: ["CMD", "curl", "-f", "http://localhost:3000/api/health"]
+      deploy:
+        resources:
+          limits: {cpus: "2", memory: 2G}

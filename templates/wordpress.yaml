@@ -1,0 +1,55 @@
+id: wordpress
+name: WordPress
+icon: wordpress
+website: https://wordpress.org
+description:
+  en: The WordPress publishing platform and CMS. Posts, pages and settings live in a Berth-managed MySQL database; the web root (themes, plugins, uploads and wp-config.php with its generated keys) is on a volume, so plugin and theme installs from the admin survive restarts. Open the public address and the setup screen asks for the site title and the administrator account. Uploads are limited to 128 MB. Outgoing mail is not configured, so password-reset emails need an SMTP plugin.
+  zh: WordPress 内容发布平台与 CMS。文章、页面和设置保存在 Berth 托管的 MySQL 中；网站根目录（主题、插件、上传文件以及含自动生成密钥的 wp-config.php）保存在数据卷上，后台安装的插件和主题在重启后依然保留。打开公网地址，安装向导会让你填写站点标题和管理员账号。上传文件上限为 128 MB。未配置发信，找回密码邮件需要自行安装 SMTP 插件。
+databases:
+  - name: wordpress-mysql
+    kind: mysql
+    # The image reads WORDPRESS_DB_HOST/_USER/_PASSWORD/_NAME; the host is given as host:port below.
+    env_prefix: WORDPRESS_DB
+    link_to: [wordpress]
+rollouts:
+  wordpress:
+    # The web root with wp-config.php is one volume with a single writer: never run two copies.
+    strategy: recreate
+compose: |
+  services:
+    wordpress:
+      # WordPress 7.1, official Apache image (PHP 8.3); pinned by manifest digest.
+      image: wordpress@sha256:5514072bf6fadd563e98959724880fbc0afb99455a8644e878d373aabf7706d5
+      # The managed database's host name does not resolve until it is up, and the image's
+      # entrypoint writes wp-config.php once, so wait first. PHP's default upload limit is 2 MB;
+      # the ini file is rewritten on every start (it lives outside the volume).
+      command:
+        - /bin/bash
+        - -c
+        - |-
+          until (exec 3<>/dev/tcp/$${WORDPRESS_DB_HOST%%:*}/$$WORDPRESS_DB_PORT) 2>/dev/null; do sleep 2; done
+          printf 'upload_max_filesize=128M\npost_max_size=130M\nmemory_limit=256M\nmax_execution_time=120\n' > /usr/local/etc/php/conf.d/berth-uploads.ini
+          exec docker-entrypoint.sh apache2-foreground
+      ports: ["80"]
+      environment:
+        # The image takes host:port in one variable; the split names are kept for the wait loop.
+        WORDPRESS_DB_HOST: ${WORDPRESS_DB_HOST}:${WORDPRESS_DB_PORT}
+        WORDPRESS_DB_PORT: ${WORDPRESS_DB_PORT}
+        WORDPRESS_DB_USER: ${WORDPRESS_DB_USER}
+        WORDPRESS_DB_PASSWORD: ${WORDPRESS_DB_PASSWORD}
+        WORDPRESS_DB_NAME: ${WORDPRESS_DB_NAME}
+        # Berth's ingress terminates TLS; without this WordPress sees plain http and redirects forever.
+        WORDPRESS_CONFIG_EXTRA: |
+          if (isset($$_SERVER['HTTP_X_FORWARDED_PROTO']) && strpos($$_SERVER['HTTP_X_FORWARDED_PROTO'], 'https') !== false) {
+            $$_SERVER['HTTPS'] = 'on';
+          }
+      volumes:
+        - wordpress-html:/var/www/html
+      healthcheck:
+        # First start copies WordPress into the volume.
+        start_period: 300s
+      deploy:
+        resources:
+          limits: {cpus: "1", memory: 768M}
+  volumes:
+    wordpress-html: {}
