@@ -47,6 +47,7 @@ template is `templates/<id>.yaml`, in the same format as Berth's embedded
 | `immich` | [Immich](https://immich.app) Self-hosted photo and video library with mobile backup, face recognition and smart (CLIP) search | Managed Redis, bundled postgres container; 3 volumes |
 | `infisical` | [Infisical](https://infisical.com) Open-source secrets manager for teams, with projects, environments, access control and audit logs | Managed PostgreSQL (session pool) and Redis; no volume |
 | `it-tools` | [IT-Tools](https://github.com/CorentinTh/it-tools) A collection of handy developer and IT utilities (encoders, hashes, converters, generators, network calculators) in one web page | none; no volume |
+| `jellyfin` | [Jellyfin](https://jellyfin.org) Media server for movies, shows, music and photos with a web player and apps | none; 3 volumes |
 | `jupyterlab` | [JupyterLab](https://jupyter.org) JupyterLab for a single user, from the official Jupyter Docker Stacks minimal-notebook image (Python, the classic notebook and a terminal) | none; 1 volume |
 | `kanboard` | [Kanboard](https://kanboard.org) Kanban project management | none; 2 volumes |
 | `keycloak` | [Keycloak](https://www.keycloak.org) Identity and access management with single sign-on, OpenID Connect, OAuth 2.0 and SAML | Managed PostgreSQL (session pool); 1 volume |
@@ -61,6 +62,7 @@ template is `templates/<id>.yaml`, in the same format as Berth's embedded
 | `mattermost` | [Mattermost](https://mattermost.com) Team chat with channels, threads, file sharing and integrations (Team Edition, open source) | Managed PostgreSQL (session pool); 4 volumes |
 | `mealie` | [Mealie](https://mealie.io) Self-hosted recipe manager and meal planner | Managed PostgreSQL (session pool); 1 volume |
 | `mediawiki` | [MediaWiki](https://www.mediawiki.org) MediaWiki, the wiki engine behind Wikipedia (1.47) | Managed MySQL; 2 volumes |
+| `meilisearch` | [Meilisearch](https://www.meilisearch.com) Typo-tolerant full-text search engine with a REST API (needs a 3 GB memory limit on Berth volumes) | none; 1 volume |
 | `metabase` | [Metabase](https://www.metabase.com) Open-source business intelligence and dashboards | Managed PostgreSQL (session pool); no volume |
 | `miniflux` | [Miniflux](https://miniflux.app) Minimalist, fast self-hosted RSS and Atom feed reader with a REST API and Fever / Google Reader compatible clients | Managed PostgreSQL (session pool); no volume |
 | `n8n` | [n8n](https://n8n.io) Workflow automation with a visual editor, webhooks and hundreds of integrations | Managed PostgreSQL (session pool); 1 volume |
@@ -124,10 +126,12 @@ remains an error, and readiness still requires a real successful `/health` respo
 ## Validate
 
 Templates are checked by Berth itself: `scripts/validate.sh` copies
-`validate/external_catalog_test.go` into a Berth checkout for one `go test` run, then removes it.
+`validate/external_catalog_test.go` into the Berth checkout's test package for one `go test` run
+through a `-overlay` file (the checkout is never written to).
 It loads every template with Berth's loader and installs it into an in-memory store: with new
 databases, and with every bindable database bound to an existing one in the project. It also
-checks that `dist/catalog.json` loads into exactly the same templates.
+checks that the built `catalog.json` loads into exactly the same templates. The catalog is built
+into a temporary directory unless `BERTH_DIST_DIR` is set (CI sets it to `dist`).
 
 ```bash
 scripts/validate.sh ../berth
@@ -164,7 +168,10 @@ is the one that job validated. CI settings: variables `R2_ACCOUNT_ID`, `R2_BUCKE
 - For a new database the split fields must still reach the linked service under those names:
   `environment` needs keys literally named `<env_prefix>_HOST`, `_PORT` and `_PASSWORD` (always
   for mysql and mongodb; for postgres and redis whenever the compose references them).
-  `${<env_prefix>_URL}` may feed any variable name. The MongoDB URL has no database name: build
+  `${<env_prefix>_URL}` may feed any variable name. In one sentence: with `env_prefix: PG`, the
+  linked service's own `environment` must contain `PG_HOST: ${PG_HOST}` (and `PG_PORT`,
+  `PG_PASSWORD`); `DB_HOST: ${PG_HOST}` alone is not enough, because Berth injects a database's
+  values by those literal names. The MongoDB URL has no database name: build
   your own URI when the app should not use `test`.
 - A `rollouts` entry needs a `strategy` (`recreate` for anything with a volume or start-up
   migrations); `health_path` alone is rejected. Every service needs a port (`ports` or `expose`).
@@ -175,6 +182,10 @@ is the one that job validated. CI settings: variables `R2_ACCOUNT_ID`, `R2_BUCKE
   resolve until it is up: wait for it in the command when the image allows a wrapper.
 - Berth sets `PORT` to the service's port, sends the health probe with the node address as
   `Host`, and appends the real client address to `X-Forwarded-For` (trust the rightmost entry).
+- Validate one template with `scripts/validate.sh ../berth <id> [<id> ...]`: the whole catalog is
+  still loaded and built, but the per-template checks run only for the named ids. Without ids every
+  template is checked, as CI does. Runs are independent, so several can run at once against one
+  Berth checkout. `BERTH_TEMPLATES_DIR=<dir>` validates another directory of templates.
 - Run `scripts/validate.sh` before opening a pull request, and deploy the template on a real
   panel: validation does not start a container.
 

@@ -1,8 +1,8 @@
 package templates
 
-// Copied into github.com/evumi/berth/internal/panel/templates by scripts/validate.sh, so the
-// templates in this repository go through Berth's own loader and installer. Never committed
-// to Berth.
+// Added to github.com/evumi/berth/internal/panel/templates through a go test -overlay by
+// scripts/validate.sh, so the templates in this repository go through Berth's own loader and
+// installer. Never written into, or committed to, Berth.
 
 import (
 	"context"
@@ -24,6 +24,37 @@ import (
 	"github.com/evumi/berth/internal/panel/compose"
 	"github.com/evumi/berth/internal/panel/store"
 )
+
+// selectedIDs is BERTH_TEMPLATE_IDS: the templates the per-template checks are limited to.
+// Empty means all. The whole catalog is always loaded.
+func selectedIDs() map[string]bool {
+	ids := strings.Fields(os.Getenv("BERTH_TEMPLATE_IDS"))
+	if len(ids) == 0 {
+		return nil
+	}
+	m := map[string]bool{}
+	for _, id := range ids {
+		m[id] = true
+	}
+	return m
+}
+
+// selectedCatalog is the catalog narrowed to the selected templates.
+func selectedCatalog(t *testing.T) []Template {
+	t.Helper()
+	all := externalCatalog(t)
+	sel := selectedIDs()
+	if sel == nil {
+		return all
+	}
+	var out []Template
+	for _, tpl := range all {
+		if sel[tpl.ID] {
+			out = append(out, tpl)
+		}
+	}
+	return out
+}
 
 func externalCatalog(t *testing.T) []Template {
 	t.Helper()
@@ -51,9 +82,16 @@ func externalCatalog(t *testing.T) []Template {
 	for _, tpl := range All() {
 		builtin[tpl.ID] = true
 	}
+	have := map[string]bool{}
 	for _, tpl := range all {
+		have[tpl.ID] = true
 		if builtin[tpl.ID] {
 			t.Errorf("%s: id is already a built-in template", tpl.ID)
+		}
+	}
+	for id := range selectedIDs() {
+		if !have[id] {
+			t.Errorf("%s: no such template in %s", id, dir)
 		}
 	}
 	return all
@@ -99,6 +137,14 @@ func TestExternalCatalogJSON(t *testing.T) {
 	}
 }
 
+// skipUnlessSelected skips a template-specific test when the run names other templates.
+func skipUnlessSelected(t *testing.T, id string) {
+	t.Helper()
+	if sel := selectedIDs(); sel != nil && !sel[id] {
+		t.Skipf("%s is not selected", id)
+	}
+}
+
 func externalInputs(tpl *Template) map[string]string {
 	given := map[string]string{}
 	for _, v := range tpl.Variables {
@@ -116,7 +162,7 @@ func externalInputs(tpl *Template) map[string]string {
 }
 
 func TestExternalCatalogMetadata(t *testing.T) {
-	for _, tpl := range externalCatalog(t) {
+	for _, tpl := range selectedCatalog(t) {
 		if tpl.Name == "" || tpl.Description.EN == "" || tpl.Description.ZH == "" || tpl.Icon == "" || tpl.Website == "" || len(tpl.Services) == 0 {
 			t.Errorf("%s: incomplete metadata", tpl.ID)
 		}
@@ -134,6 +180,7 @@ func TestExternalCatalogMetadata(t *testing.T) {
 // Exercise the catalog's real new/existing choices, including the pool-mode guard and
 // runtime name mapping; a correct-looking YAML must not overwrite isolated credentials.
 func TestExternalCatalogSub2APIManagedPostgres(t *testing.T) {
+	skipUnlessSelected(t, "sub2api")
 	for _, tpl := range externalCatalog(t) {
 		if tpl.ID != "sub2api" {
 			continue
@@ -230,6 +277,7 @@ func TestExternalCatalogSub2APIManagedPostgres(t *testing.T) {
 }
 
 func TestExternalCatalogSub2APIStartupLifecycle(t *testing.T) {
+	skipUnlessSelected(t, "sub2api")
 	var command []string
 	for _, tpl := range externalCatalog(t) {
 		if tpl.ID != "sub2api" {
@@ -318,7 +366,7 @@ func TestExternalCatalogSub2APIStartupLifecycle(t *testing.T) {
 // TestExternalCatalogNewInstall dry-runs and installs every template with fresh databases.
 func TestExternalCatalogNewInstall(t *testing.T) {
 	ctx := context.Background()
-	for _, tpl := range externalCatalog(t) {
+	for _, tpl := range selectedCatalog(t) {
 		t.Run(tpl.ID, func(t *testing.T) {
 			ms, org, p, env, in := setup(t)
 			choices := map[string]DatabaseChoice{}
@@ -372,23 +420,27 @@ func TestExternalCatalogNewInstall(t *testing.T) {
 				}
 				for _, k := range keys {
 					if v[k] == "" {
-						t.Errorf("%s: %s is empty", d.LinkTo[0], k)
+						t.Errorf("%s: service %q (linked to the %s database) has no environment key named %s. "+
+							"Berth hands a database to the app under literal <env_prefix>_ names, which is also what lets the template bind an existing database; "+
+							"using ${%s} inside another variable (DB_HOST: ${%s}) does not create that key. "+
+							"Fix: add `%s: ${%s}` to the environment of service %q",
+							tpl.ID, d.LinkTo[0], d.EnvPrefix, k, k, k, k, k, d.LinkTo[0])
 					}
 				}
 				if d.Kind == "redis" && strings.Contains(tpl.Compose, "${"+d.EnvPrefix+"_DB") && v[d.EnvPrefix+"_DB"] != "0" {
-					t.Errorf("%s: %s_DB is not 0 for a new redis", d.LinkTo[0], d.EnvPrefix)
+					t.Errorf("%s: service %q: %s_DB must be 0 for a newly created redis, got %q", tpl.ID, d.LinkTo[0], d.EnvPrefix, v[d.EnvPrefix+"_DB"])
 				}
 			}
 			if tpl.ID == "sluice" {
 				v := linkedVars(t, ms, org, env.ID, res, "sluice")
 				if v["DATABASE_URL"] == "" || v["DATABASE_URL"] != v["POSTGRES_URL"] {
-					t.Fatal("Sluice must receive its managed PostgreSQL URL")
+					t.Fatal("sluice: DATABASE_URL must be set and equal POSTGRES_URL (the managed PostgreSQL URL)")
 				}
 			}
 			for _, s := range res.Services {
 				for _, arg := range s.Command {
 					if strings.Contains(arg, "$$") {
-						t.Errorf("%s: command keeps an unescaped $$: %q", s.Slug, arg)
+						t.Errorf("%s: service %q: the installed command still contains $$ (Compose escape not resolved), so the shell would see a literal $$: %q", tpl.ID, s.Slug, arg)
 					}
 				}
 				t.Logf("%s command: %q", s.Slug, s.Command)
@@ -401,7 +453,7 @@ func TestExternalCatalogNewInstall(t *testing.T) {
 // bindable databases bound to one already in the project.
 func TestExternalCatalogBindExisting(t *testing.T) {
 	ctx := context.Background()
-	for _, tpl := range externalCatalog(t) {
+	for _, tpl := range selectedCatalog(t) {
 		bindable := false
 		for _, d := range tpl.Databases {
 			bindable = bindable || d.Bind == "existing" || d.Bind == "either"
@@ -431,7 +483,7 @@ func TestExternalCatalogBindExisting(t *testing.T) {
 			if tpl.ID == "sluice" {
 				v := linkedVars(t, ms, org, env.ID, res, "sluice")
 				if v["DATABASE_URL"] == "" || v["DATABASE_URL"] != v["POSTGRES_URL"] {
-					t.Fatal("Sluice must receive its managed PostgreSQL URL")
+					t.Fatal("sluice: DATABASE_URL must be set and equal POSTGRES_URL (the managed PostgreSQL URL)")
 				}
 			}
 			if len(res.Bound) != len(choices) {
@@ -451,14 +503,16 @@ func TestExternalCatalogBindExisting(t *testing.T) {
 				}
 				for _, k := range keys {
 					if v[d.EnvPrefix+k] == "" {
-						t.Errorf("%s: bound %s%s is empty", d.LinkTo[0], d.EnvPrefix, k)
+						t.Errorf("%s: service %q bound to an existing database did not receive %s%s. "+
+							"Berth injects the link values as %s_HOST, _PORT, _USER, _PASSWORD, _NAME, _URL (redis also _DB): check env_prefix and the database kind",
+							tpl.ID, d.LinkTo[0], d.EnvPrefix, k, d.EnvPrefix)
 					}
 				}
 				if d.Kind == "redis" && v[d.EnvPrefix+"_DB"] == "0" {
-					t.Errorf("%s: bound redis kept index 0 instead of its allocated one", d.LinkTo[0])
+					t.Errorf("%s: service %q bound to an existing redis must get its own allocated %s_DB index, not 0", tpl.ID, d.LinkTo[0], d.EnvPrefix)
 				}
 				if d.Kind == "postgres" && !strings.HasPrefix(v[d.EnvPrefix+"_NAME"], "t_"+tpl.ID+"_") {
-					t.Errorf("%s: bound postgres is not an isolated database: %q", d.LinkTo[0], v[d.EnvPrefix+"_NAME"])
+					t.Errorf("%s: service %q bound to an existing postgres must get an isolated database named t_%s_*, got %s_NAME=%q", tpl.ID, d.LinkTo[0], tpl.ID, d.EnvPrefix, v[d.EnvPrefix+"_NAME"])
 				}
 			}
 		})

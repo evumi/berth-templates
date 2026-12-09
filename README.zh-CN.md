@@ -46,6 +46,7 @@
 | `immich` | [Immich](https://immich.app) 自托管的照片和视频库，支持手机自动备份、人脸识别和智能（CLIP）搜索 | 托管 Redis，自带 postgres 容器；3 个数据卷 |
 | `infisical` | [Infisical](https://infisical.com) 面向团队的开源机密管理服务，支持项目、环境、访问控制和审计日志 | 托管 PostgreSQL（会话池） 和 Redis；无数据卷 |
 | `it-tools` | [IT-Tools](https://github.com/CorentinTh/it-tools) 开发者和运维常用的小工具合集（编码解码、哈希、格式转换、生成器、网络计算等），集中在一个网页里 | 无；无数据卷 |
+| `jellyfin` | [Jellyfin](https://jellyfin.org) 影音媒体服务器，管理电影、剧集、音乐和照片，带网页播放器和客户端应用 | 无；3 个数据卷 |
 | `jupyterlab` | [JupyterLab](https://jupyter.org) 面向单个用户的 JupyterLab，使用 Jupyter Docker Stacks 官方 minimal-notebook 镜像 （含 Python、经典 Notebook 和终端） | 无；1 个数据卷 |
 | `kanboard` | [Kanboard](https://kanboard.org) 看板式项目管理 | 无；2 个数据卷 |
 | `keycloak` | [Keycloak](https://www.keycloak.org) 身份与访问管理服务，支持单点登录、OpenID Connect、OAuth 2.0 和 SAML | 托管 PostgreSQL（会话池）；1 个数据卷 |
@@ -60,6 +61,7 @@
 | `mattermost` | [Mattermost](https://mattermost.com) 团队聊天工具（开源 Team Edition），支持频道、讨论串、文件共享和集成 | 托管 PostgreSQL（会话池）；4 个数据卷 |
 | `mealie` | [Mealie](https://mealie.io) 自托管的菜谱管理与膳食计划工具 | 托管 PostgreSQL（会话池）；1 个数据卷 |
 | `mediawiki` | [MediaWiki](https://www.mediawiki.org) MediaWiki，维基百科所用的维基引擎（1.47） | 托管 MySQL；2 个数据卷 |
+| `meilisearch` | [Meilisearch](https://www.meilisearch.com) 容错全文搜索引擎，提供 REST API（在 Berth 数据卷上需要 3 GB 内存上限） | 无；1 个数据卷 |
 | `metabase` | [Metabase](https://www.metabase.com) 开源商业智能与数据看板工具 | 托管 PostgreSQL（会话池）；无数据卷 |
 | `miniflux` | [Miniflux](https://miniflux.app) 极简、快速的自托管 RSS / Atom 订阅阅读器，提供 REST API，并兼容 Fever / Google Reader 客户端 | 托管 PostgreSQL（会话池）；无数据卷 |
 | `n8n` | [n8n](https://n8n.io) 可视化工作流自动化，支持 Webhook 和数百种集成 | 托管 PostgreSQL（会话池）；1 个数据卷 |
@@ -119,10 +121,11 @@ PostgreSQL 镜像服务自动转换为托管数据库。
 
 ## 校验
 
-模版由 Berth 自身校验：`scripts/validate.sh` 把 `validate/external_catalog_test.go` 临时复制进
-Berth 检出目录跑一次 `go test`，结束后删除。它用 Berth 的加载器读取每个模版，并安装到内存存储中：
+模版由 Berth 自身校验：`scripts/validate.sh` 把 `validate/external_catalog_test.go` 通过
+`go test -overlay` 加入 Berth 检出目录的测试包跑一次（不会写入该检出目录）。它用 Berth 的加载器读取每个模版，并安装到内存存储中：
 一次全部新建数据库，一次把所有可绑定的数据库绑定到项目内已有的数据库。同时检查
-`dist/catalog.json` 加载出的模版与 YAML 完全一致。
+构建出的 `catalog.json` 加载出的模版与 YAML 完全一致。目录默认构建到临时目录；设置
+`BERTH_DIST_DIR` 可保留（CI 设为 `dist`）。
 
 ```bash
 scripts/validate.sh ../berth
@@ -155,7 +158,9 @@ CI 使用 GitHub 托管的 Ubuntu runner（`ubuntu-24.04`），在一个 job 内
   读取的变量名，或在进程启动时做映射。
 - 新建数据库时，拆分字段同样要以这些名字传给被关联的服务：`environment` 里需要有字面上名为
   `<env_prefix>_HOST`、`_PORT`、`_PASSWORD` 的键（mysql 和 mongodb 始终需要；postgres 和 redis 在
-  compose 引用它们时需要）。`${<env_prefix>_URL}` 可以赋给任意变量名。MongoDB 的连接串不带数据库名，
+  compose 引用它们时需要）。`${<env_prefix>_URL}` 可以赋给任意变量名。一句话：`env_prefix: PG` 时，被关联服务自己的
+  `environment` 必须有 `PG_HOST: ${PG_HOST}`（以及 `PG_PORT`、`PG_PASSWORD`）；只写
+  `DB_HOST: ${PG_HOST}` 不够，因为 Berth 按这些字面名字注入数据库的值。MongoDB 的连接串不带数据库名，
   不希望应用使用 `test` 库时请自行拼接 URI。
 - `rollouts` 的每一项都要写 `strategy`（有数据卷或启动时做迁移的用 `recreate`），只写 `health_path`
   会被拒绝。每个服务都要有端口（`ports` 或 `expose`）。
@@ -164,6 +169,9 @@ CI 使用 GitHub 托管的 Ubuntu runner（`ubuntu-24.04`），在一个 job 内
 - 应用和它的数据库同时部署，数据库启动前主机名解析不到：镜像允许包装启动命令时，请在命令里先等数据库。
 - Berth 会把 `PORT` 设为服务端口；健康探测的 `Host` 是节点地址；真实客户端地址追加在
   `X-Forwarded-For` 末尾（取最右一个）。
+- 只校验某个模版：`scripts/validate.sh ../berth <id> [<id> ...]`。整个目录仍会加载和构建，但逐模版的检查
+  只对指定的 id 运行；不带 id 时检查全部（CI 如此）。各次运行互不影响，可以同时对同一个 Berth 检出目录
+  运行多个。`BERTH_TEMPLATES_DIR=<目录>` 可校验另一个模版目录。
 - 提交 PR 前运行 `scripts/validate.sh`，并在真实面板上部署一次：校验不会启动容器。
 
 ## 许可证

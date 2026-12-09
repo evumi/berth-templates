@@ -1,0 +1,44 @@
+id: meilisearch
+name: Meilisearch
+icon: meilisearch
+website: https://www.meilisearch.com
+description:
+  en: Meilisearch search engine with a REST API (over HTTPS) for typo-tolerant full-text search. Indexes live on a volume and survive redeploys. Every request must send the generated master key as an "Authorization" header of the form "Bearer <key>" (shown in the variables); use it to create narrower search keys for your apps. The built-in dashboard at the root URL asks for the same key. Do not lower the 3 GB memory limit - on Berth volumes the sandbox charges the memory-mapped index files in full, and Meilisearch is killed at lower limits.
+  zh: Meilisearch 搜索引擎，通过 REST API（HTTPS）提供容错全文搜索。索引保存在数据卷上，重新部署后不会丢失。所有请求都必须带上自动生成的主密钥，放在 "Authorization" 请求头中，格式为 "Bearer <密钥>"（见变量），可用它为应用创建权限更小的搜索密钥；根地址的内置控制台需要填写同一个密钥。请勿调低 3 GB 内存上限：在 Berth 数据卷上沙箱会按完整大小计入内存映射的索引文件，上限更低时 Meilisearch 会被终止。
+rollouts:
+  meilisearch:
+    # LMDB with a single writer: never run two copies on the same volume.
+    strategy: recreate
+    health_path: /health
+variables:
+  - key: MEILI_MASTER_KEY
+    generate: secret
+    description:
+      en: Master key every client must send as a Bearer token. Rotate it by changing this value and redeploying.
+      zh: 所有客户端必须以 Bearer 令牌形式携带的主密钥。修改此值并重新部署即可更换。
+compose: |
+  services:
+    meilisearch:
+      # Meilisearch v1.60.0, official image; pinned by manifest digest.
+      image: getmeili/meilisearch@sha256:baad19324a589607f2d3782923ebbfecc20c1fd57e09a2491234256d35f269c3
+      ports: ["7700"]
+      environment:
+        MEILI_MASTER_KEY: ${MEILI_MASTER_KEY}
+        # Production mode requires the master key and disables the open dashboard API.
+        MEILI_ENV: production
+        MEILI_NO_ANALYTICS: "true"
+        # Meilisearch sizes its indexer from the container memory; cap it so the
+        # mmap'd index files charged by gVisor still fit under the limit.
+        MEILI_MAX_INDEXING_MEMORY: 512MiB
+      volumes:
+        - meilisearch-data:/meili_data
+      healthcheck:
+        # Opening the memory-mapped index takes about two minutes under gVisor.
+        start_period: 300s
+      deploy:
+        resources:
+          # 3G is a floor, not a default: under gVisor a volume's mmap'd LMDB files are
+          # charged in full; the sandbox was killed at 2G while indexing 50k documents (it survived at 3G).
+          limits: {cpus: "1", memory: 3G}
+  volumes:
+    meilisearch-data: {}

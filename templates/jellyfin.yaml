@@ -1,0 +1,33 @@
+id: jellyfin
+name: Jellyfin
+icon: jellyfin
+website: https://jellyfin.org
+description:
+  en: Media server for movies, shows, music and photos with a web player and apps. Configuration and the database live on one volume, caches on a second and the media on a third (mounted at /media). Open the site and the setup wizard creates the administrator account and your first library; point libraries at folders under /media. Berth has no host folders, so add media by copying files into the media volume from the service terminal, then run a library scan. Hardware transcoding is not available, so software transcoding on a single CPU is slow for large videos.
+  zh: 影音媒体服务器，管理电影、剧集、音乐和照片，带网页播放器和客户端应用。配置与数据库在一个卷中，缓存在第二个卷中，媒体文件在第三个卷中（挂载在 /media）。首次打开网站时由设置向导创建管理员账户和第一个媒体库，媒体库请指向 /media 下的文件夹。Berth 不支持宿主机目录，需要通过服务终端把文件复制到媒体卷，再扫描媒体库。不支持硬件转码，大视频的软件转码在单核 CPU 上会比较慢。
+rollouts:
+  jellyfin:
+    # SQLite database with a single writer: never run two copies.
+    strategy: recreate
+    health_path: /health
+compose: |
+  services:
+    jellyfin:
+      # Jellyfin 12.4 (stable), official image; pinned by manifest digest.
+      image: jellyfin/jellyfin@sha256:fea863d0cd9ec445985d9c75fc6ed64e38a1d2766cf0c250a33d553f4fc1b771
+      ports: ["8096"]
+      environment:
+        # Berth's Docker nodes run gVisor with host networking, which cannot join netlink
+        # multicast groups; .NET's NetworkChange then crashes Jellyfin at start.
+        JELLYFIN_DetectNetworkChange: "false"
+      volumes:
+        - jellyfin-config:/config
+        - jellyfin-cache:/cache
+        - jellyfin-media:/media
+      deploy:
+        resources:
+          limits: {cpus: "2", memory: 2G}
+  volumes:
+    jellyfin-config: {}
+    jellyfin-cache: {}
+    jellyfin-media: {}
