@@ -1,0 +1,72 @@
+id: zitadel
+name: ZITADEL
+icon: zitadel
+website: https://zitadel.com
+description:
+  en: Identity platform with single sign-on, OIDC, OAuth 2.0, SAML, passkeys and a management API. Everything is stored in the managed PostgreSQL. Starting takes a minute or two. Sign in at <public URL>/ui/console as zitadel-admin@zitadel.<domain> (the login name is the username below, then @zitadel. and the domain) with the generated password. The classic login page served by ZITADEL itself is used, not the separate Login v2 container. The domain below is fixed at first start; changing it later breaks sign-in until you also change the instance's domain.
+  zh: 身份认证平台，支持单点登录、OIDC、OAuth 2.0、SAML、通行密钥和管理 API。所有数据都存放在托管 PostgreSQL 中。启动需要一到两分钟。用 zitadel-admin@zitadel.<域名> 登录 <公网地址>/ui/console（登录名是下面的用户名，加上 @zitadel. 和域名），密码为生成的密码。使用 ZITADEL 自带的经典登录页，不使用单独的 Login v2 容器。密码复杂度规则不要求符号，因此生成的纯字母数字密码可用。下面的域名在首次启动时固定，之后更改会导致无法登录，除非同时修改实例的域名。
+databases:
+  - name: zitadel-postgres
+    kind: postgres
+    env_prefix: PG
+    pool_mode: session
+    link_to: [zitadel]
+rollouts:
+  zitadel:
+    # Setup steps run at start-up and the event store has one writer: never run two copies.
+    strategy: recreate
+    health_path: /debug/healthz
+variables:
+  - key: ZITADEL_EXTERNALDOMAIN
+    required: true
+    description:
+      en: Public host name of this service without https:// (the domain Berth assigns or yours), for example zitadel-production.example.com. Every issuer, redirect and cookie is built from it.
+      zh: 本服务的公网域名，不含 https://（Berth 分配的域名或自定义域名），例如 zitadel-production.example.com。所有 issuer、跳转和 Cookie 都由它生成。
+  - key: ZITADEL_MASTERKEY_PART
+    generate: password
+    description:
+      en: Random part of the 32-character key that encrypts secrets in the database (24 random characters plus a fixed 8-character suffix, since ZITADEL needs exactly 32). Keep it unchanged; a different key cannot read existing data.
+      zh: 用于加密数据库中机密数据的 32 字符密钥的随机部分（24 个随机字符加固定的 8 个字符后缀，因为 ZITADEL 要求正好 32 个字符）。请保持不变，换了密钥就无法读取已有数据。
+  - key: ZITADEL_ADMIN_USERNAME
+    default: zitadel-admin
+    description:
+      en: Username of the first administrator (IAM owner), created on first start only. The login name is this username followed by @zitadel. and the domain.
+      zh: 第一位管理员（IAM owner）的用户名，仅在首次启动时创建。登录名是该用户名加 @zitadel. 和域名。
+  - key: ZITADEL_ADMIN_PASSWORD
+    # base64, not password: ZITADEL's default policy needs a symbol, and base64 ends in "=".
+    generate: base64
+    description:
+      en: Password of the first administrator. Used only on first start; change it in the console afterwards, changing it here has no effect.
+      zh: 第一位管理员的密码。仅首次启动时使用，之后请在控制台中修改，修改此处不会生效。
+compose: |
+  services:
+    zitadel:
+      # ZITADEL v4.21.0, official image; pinned by manifest digest.
+      image: ghcr.io/zitadel/zitadel@sha256:07029b6b0690a089f4f518f6c0ef8a9b9ec30045a2514af139de4170e7b933c4
+      # Berth's ingress terminates TLS; "external" serves plain HTTP behind it. Init and setup
+      # run before the server on every start.
+      command: ["start-from-init", "--masterkeyFromEnv", "--tlsMode", "external"]
+      ports: ["8080"]
+      environment:
+        # Exactly 32 bytes: 24 random characters and a fixed 8-character suffix (the only way to
+        # reach 32 with the available generators; the key still has about 140 bits of entropy).
+        ZITADEL_MASTERKEY: "${ZITADEL_MASTERKEY_PART}zitadel!"
+        # DSN mode: the managed role owns its one database, so init has nothing to create.
+        ZITADEL_DATABASE_POSTGRES_DSN: ${PG_URL}
+        # The image's entrypoint is the bare binary and the database hostname does not resolve
+        # until the database has started: wait for the first connection instead of exiting.
+        ZITADEL_DATABASE_POSTGRES_AWAITINITIALCONN: 5m
+        ZITADEL_EXTERNALDOMAIN: ${ZITADEL_EXTERNALDOMAIN}
+        ZITADEL_EXTERNALPORT: "443"
+        ZITADEL_EXTERNALSECURE: "true"
+        ZITADEL_TLS_ENABLED: "false"
+        # The built-in login (/ui/login) instead of the separate Login v2 container.
+        ZITADEL_DEFAULTINSTANCE_FEATURES_LOGINV2_REQUIRED: "false"
+        ZITADEL_FIRSTINSTANCE_ORG_HUMAN_USERNAME: ${ZITADEL_ADMIN_USERNAME}
+        ZITADEL_FIRSTINSTANCE_ORG_HUMAN_EMAIL_ADDRESS: "${ZITADEL_ADMIN_USERNAME}@${ZITADEL_EXTERNALDOMAIN}"
+        ZITADEL_FIRSTINSTANCE_ORG_HUMAN_PASSWORD: "${ZITADEL_ADMIN_PASSWORD}"
+        ZITADEL_FIRSTINSTANCE_ORG_HUMAN_PASSWORDCHANGEREQUIRED: "false"
+        ZITADEL_FIRSTINSTANCE_ORG_HUMAN_EMAIL_VERIFIED: "true"
+      deploy:
+        resources:
+          limits: {cpus: "1", memory: 1G}

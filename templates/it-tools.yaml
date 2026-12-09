@@ -1,0 +1,24 @@
+id: it-tools
+name: IT-Tools
+icon: it-tools
+website: https://github.com/CorentinTh/it-tools
+description:
+  en: A collection of handy developer and IT utilities (encoders, hashes, converters, generators, network calculators) in one web page. Everything runs in the browser, so the service is stateless and stores nothing; there is no sign-in. Open the public URL and start using it.
+  zh: 开发者和运维常用的小工具合集（编码解码、哈希、格式转换、生成器、网络计算等），集中在一个网页里。所有处理都在浏览器中完成，服务本身无状态、不保存任何数据，也无需登录，打开公网地址即可使用。
+rollouts:
+  it-tools:
+    # Static files behind nginx: no state, so a new copy can take over before the old one stops.
+    strategy: bluegreen
+    health_path: /
+compose: |
+  services:
+    it-tools:
+      # IT-Tools from the upstream CorentinTh/it-tools repository, official Docker Hub image,
+      # nightly build of 2026-02-13 on nginx 1.28.2. The last tagged release (2024.10.22) is
+      # 14 months old and ships nginx 1.26.2; upstream main keeps building, so the nightly tag
+      # is pinned by manifest digest instead.
+      image: corentinth/it-tools@sha256:f07d246567e1ceb65e29b0a2ea155a70d7b05e9a35cfc534a2eee7b1f53df64b
+      ports: ["80"]
+      deploy:
+        resources:
+          limits: {cpus: "0.5", memory: 128M}

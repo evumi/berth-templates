@@ -1,0 +1,39 @@
+id: homarr
+name: Homarr
+icon: homarr
+website: https://homarr.dev
+description:
+  en: Customisable dashboard for your services, with boards, widgets and integrations. Boards, users and integration settings live in an SQLite database on the service's volume. The first visit opens an onboarding wizard where you create the administrator, so open the address right after the install. Berth does not give containers the container engine socket, so the Docker integration (container list and start/stop widgets) is not available.
+  zh: 可自定义的服务导航面板，支持看板、小组件和各类集成。看板、用户和集成配置保存在服务数据卷中的 SQLite 数据库里。首次访问会进入初始化向导并创建管理员，所以安装完成后请立刻打开地址完成设置。Berth 不会向容器提供容器引擎套接字，因此无法使用 Docker 集成（容器列表、启动和停止小组件）。
+rollouts:
+  homarr:
+    # SQLite and Redis dump on one volume with a single writer, migrations at start-up.
+    strategy: recreate
+    health_path: /api/health/live
+variables:
+  - key: SECRET_ENCRYPTION_KEY
+    generate: secret
+    description:
+      en: 64 hex characters that encrypt integration credentials in the database. Keep it, because without it the saved integrations cannot be read again.
+      zh: 64 位十六进制字符，用来加密数据库中保存的集成凭据。请妥善保管，丢失后已保存的集成将无法再读取。
+compose: |
+  services:
+    homarr:
+      # Homarr v2.16.0, official image; pinned by manifest digest. One container runs
+      # nginx, Next.js with its websocket server, and Redis.
+      image: ghcr.io/homarr-labs/homarr@sha256:8f697d0d94c04170708d2ea0aa42420ace43ad741639dcb325e232bc1c8bcabc
+      # Berth sets PORT to the published port, which would make Next.js take nginx's port
+      # 7575 (it listens on 3000 behind nginx when PORT is unset). The image's entrypoint
+      # runs this command as given.
+      command: ["sh", "-c", "unset PORT; exec sh run.sh"]
+      ports: ["7575"]
+      environment:
+        SECRET_ENCRYPTION_KEY: ${SECRET_ENCRYPTION_KEY}
+      volumes:
+        - homarr-data:/appdata
+      # Next.js alone holds about 400 MB; it ran at 512M but with no headroom.
+      deploy:
+        resources:
+          limits: {cpus: "1", memory: 768M}
+  volumes:
+    homarr-data: {}

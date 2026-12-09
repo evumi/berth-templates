@@ -1,0 +1,92 @@
+id: affine
+name: AFFiNE
+icon: affine
+website: https://affine.pro
+description:
+  en: Block-based workspace that combines docs, whiteboards and databases. Accounts and document data live in a PostgreSQL container with pgvector (the managed database has no pgvector), blobs and uploads on a volume, and a Berth-managed Redis carries sessions and queues. The first visit opens /admin/setup, where you create the administrator account. Without SMTP configured, no emails are sent; AI and cloud sync to affine.pro are not part of the self-hosted build.
+  zh: 将文档、白板和数据库融为一体的块式工作空间。账号与文档数据保存在带 pgvector 的 PostgreSQL 容器中（Berth 托管数据库不含 pgvector），附件与上传文件保存在数据卷上，会话和队列由 Berth 托管的 Redis 负责。首次访问会进入 /admin/setup，在那里创建管理员账号。未配置 SMTP 时不会发送邮件；自托管版本不含 AI 和 affine.pro 云同步。
+databases:
+  - name: affine-redis
+    kind: redis
+    # AFFiNE reads REDIS_SERVER_HOST, REDIS_SERVER_PORT and REDIS_SERVER_PASSWORD.
+    env_prefix: REDIS_SERVER
+    link_to: [affine]
+rollouts:
+  affine:
+    # Blobs sit on one volume and migrations run at start: never run two copies.
+    strategy: recreate
+    health_path: /info
+  affine-postgres:
+    # Single-writer database on a volume.
+    strategy: recreate
+variables:
+  - key: AFFINE_DB_PASSWORD
+    generate: secret
+    description:
+      en: Password of the bundled PostgreSQL database (hex, so it is safe inside the connection URL). It is fixed when the database is first created, so keep it unchanged.
+      zh: 内置 PostgreSQL 数据库的密码（十六进制，可直接用在连接地址中）。数据库首次创建时就已确定，请保持不变。
+  - key: AFFINE_SERVER_EXTERNAL_URL
+    default: ""
+    description:
+      en: Public URL, for example https://affine.example.com. Leave empty to use the public URL assigned by Berth.
+      zh: 公网地址，例如 https://affine.example.com。留空时自动使用 Berth 分配的公网地址。
+compose: |
+  services:
+    affine:
+      # AFFiNE 0.27.4 (latest stable release, 2026-08-18; the stable tag), official image.
+      image: ghcr.io/toeverything/affine@sha256:b649f5ce2384ffdf13c23bccf81d759e15973d59d0b0058af65d895a84373099
+      # Berth has no one-off jobs, so the upstream migration job (self-host-predeploy.js: private key,
+      # Prisma and data migrations) runs here before the server. The databases start at the same moment
+      # and their hostnames do not resolve until then, so wait for both first.
+      command:
+        - sh
+        - -c
+        - |
+          wait_for() { until node -e "require('net').connect(Number(process.argv[2]),process.argv[1]).on('connect',function(){process.exit(0)}).on('error',function(){process.exit(1)})" "$$1" "$$2"; do sleep 2; done; }
+          wait_for affine-postgres 5432
+          wait_for "$$REDIS_SERVER_HOST" "$$REDIS_SERVER_PORT"
+          export AFFINE_SERVER_EXTERNAL_URL="$${AFFINE_SERVER_EXTERNAL_URL:-$$BERTH_PUBLIC_URL}"
+          # The job can hang instead of exiting when a database goes away under it (a redeploy
+          # recreates the database container), so bound each attempt and try again.
+          until timeout -k 5 200 node ./scripts/self-host-predeploy.js; do
+            echo "predeploy failed, retrying"; sleep 5
+            wait_for affine-postgres 5432
+          done
+          exec node ./dist/main.js
+      ports: ["3010"]
+      environment:
+        NODE_ENV: production
+        AFFINE_SERVER_EXTERNAL_URL: ${AFFINE_SERVER_EXTERNAL_URL}
+        AFFINE_SERVER_HTTPS: "true"
+        DATABASE_URL: postgresql://affine:${AFFINE_DB_PASSWORD}@affine-postgres:5432/affine
+        REDIS_SERVER_HOST: ${REDIS_SERVER_HOST}
+        REDIS_SERVER_PORT: ${REDIS_SERVER_PORT}
+        REDIS_SERVER_PASSWORD: ${REDIS_SERVER_PASSWORD}
+        # The optional search indexer is a separate service that is not deployed here.
+        AFFINE_INDEXER_ENABLED: "false"
+      volumes:
+        - affine-storage:/root/.affine/storage
+        - affine-config:/root/.affine/config
+      healthcheck:
+        start_period: 300s
+      deploy:
+        resources:
+          limits: {cpus: "1", memory: 1536M}
+    affine-postgres:
+      # pgvector 0.8 on PostgreSQL 16 (the pgvector/pgvector:pg16 tag), as in upstream's compose.
+      image: pgvector/pgvector@sha256:e6d8e5e37ceb25639628e11ca011b90ff6f2b7beb9c2698b2575f3b0038a4c30
+      expose: ["5432"]
+      environment:
+        POSTGRES_USER: affine
+        POSTGRES_PASSWORD: ${AFFINE_DB_PASSWORD}
+        POSTGRES_DB: affine
+        POSTGRES_INITDB_ARGS: --data-checksums
+      volumes:
+        - affine-pgdata:/var/lib/postgresql/data
+      deploy:
+        resources:
+          limits: {cpus: "1", memory: 512M}
+  volumes:
+    affine-storage: {}
+    affine-config: {}
+    affine-pgdata: {}

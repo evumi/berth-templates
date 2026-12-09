@@ -1,0 +1,48 @@
+id: cloudreve
+name: Cloudreve
+icon: cloudreve
+website: https://cloudreve.org
+description:
+  en: >-
+    Self-hosted file manager and cloud drive with sharing, WebDAV, previews and multiple storage
+    back ends. Accounts, settings (embedded SQLite database) and uploaded files all live on the
+    cloudreve-data volume. The first account registered on the
+    sign-up page becomes the administrator, so register it yourself right after the install.
+    Set SITE_URL to the public HTTPS address of this service, or download links point to
+    localhost. Offline download through
+    aria2 (BitTorrent) is not available on Berth because UDP ports are not supported.
+  zh: >-
+    自托管网盘与文件管理器，支持分享、WebDAV、在线预览和多种存储后端。账号、设置（内置 SQLite 数据库）和上传的文件都保存在
+    cloudreve-data 卷。注册页上第一个注册的账号会成为
+    管理员，请在安装完成后立即自己注册。请把 SITE_URL 设为本服务的公网 HTTPS 地址，否则下载链接会指向 localhost。Berth 不支持 UDP
+    端口，因此基于 aria2 的离线下载（BitTorrent）不可用。
+rollouts:
+  cloudreve:
+    # SQLite, conf.ini (session secret) and local file storage share one volume: single writer.
+    strategy: recreate
+    health_path: /api/v4/site/ping
+variables:
+  - key: SITE_URL
+    required: true
+    description:
+      en: Public HTTPS address of this service (the domain Berth assigns or yours), without a trailing slash. Used in download and share links; only read when the database is first created, later changes go in the admin settings.
+      zh: 本服务的公网 HTTPS 地址（Berth 分配的域名或自定义域名），末尾不带斜杠。用于下载和分享链接；只在首次创建数据库时读取，之后请在管理面板的设置里修改。
+compose: |
+  services:
+    cloudreve:
+      # Cloudreve v4.19.1 (community edition), official image; pinned by manifest digest.
+      image: cloudreve/cloudreve@sha256:5c6c5baf7fa5bc6e1bb9a7509c09dde00e80b618d180244eb1d5f7e36b358ea2
+      # No managed PostgreSQL/Redis: the image's entrypoint is a script that cannot wait, and
+      # Cloudreve exits on the first failed database lookup, which a managed database causes
+      # (its hostname does not resolve for the first seconds). Embedded SQLite is its default.
+      ports: ["5212"]
+      environment:
+        # Seeds the siteURL setting on first start; the default is http://localhost:5212.
+        CR_SETTING_DEFAULT_siteURL: ${SITE_URL}
+      volumes:
+        - cloudreve-data:/cloudreve/data
+      deploy:
+        resources:
+          limits: {cpus: "1", memory: 1G}
+  volumes:
+    cloudreve-data: {}

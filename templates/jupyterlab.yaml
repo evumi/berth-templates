@@ -1,0 +1,52 @@
+id: jupyterlab
+name: JupyterLab
+icon: jupyterlab
+website: https://jupyter.org
+description:
+  en: >-
+    JupyterLab for a single user, from the official Jupyter Docker Stacks minimal-notebook image
+    (Python, the classic notebook and a terminal). The whole home directory (/home/jovyan: notebooks,
+    files, packages installed with pip --user, settings) lives on a volume and survives restarts and
+    updates. This is a code-execution environment: anyone with the token can run any code and open a
+    shell as the jovyan user inside the container. Open the public address and sign in with the
+    JUPYTER_TOKEN variable (members and owners can reveal it in the variables). Packages installed
+    outside the home directory are lost when the container is replaced.
+  zh: >-
+    面向单个用户的 JupyterLab，使用 Jupyter Docker Stacks 官方 minimal-notebook 镜像
+    （含 Python、经典 Notebook 和终端）。整个主目录 /home/jovyan（笔记本、文件、用 pip --user 安装的包、设置）
+    保存在存储卷里，重启和更新后仍在。这是一个代码执行环境：拿到令牌的人可以运行任意代码，
+    并在容器内以 jovyan 用户的身份打开终端。打开公网地址，用 JUPYTER_TOKEN 变量里的令牌登录
+    （成员和所有者可在变量页查看）。装在主目录之外的软件包会在容器被替换时丢失。
+rollouts:
+  jupyterlab:
+    # The home directory is one volume with a single writer: never run two copies.
+    strategy: recreate
+    # /api answers the version without a token (the image's own healthcheck uses it).
+    health_path: /api
+variables:
+  - key: JUPYTER_TOKEN
+    generate: secret
+    description:
+      en: Login token for JupyterLab and its REST API, so the server is never open. It stays the same across restarts.
+      zh: JupyterLab 及其 REST API 的登录令牌，保证服务不会无防护暴露。重启后保持不变。
+compose: |
+  services:
+    jupyterlab:
+      # Jupyter Docker Stacks minimal-notebook, JupyterLab 4.6.7 (Python 3.14), runs as jovyan (uid 1000);
+      # pinned by manifest digest. The minimal image is ~550 MB; scipy-notebook is about twice that.
+      image: quay.io/jupyter/minimal-notebook@sha256:ca905655dd8e73b6ee374008517e8edbaefd1f29f98432592103715b7c902155
+      # The ingress forwards X-Forwarded-* headers: trust them so the server sees https and the public host.
+      command:
+        - start-notebook.py
+        - --ServerApp.trust_xheaders=True
+      ports: ["8888"]
+      environment:
+        JUPYTER_TOKEN: ${JUPYTER_TOKEN}
+      volumes:
+        # /home/jovyan exists in the image owned by uid 1000, so the volume is writable.
+        - jupyterlab-home:/home/jovyan
+      deploy:
+        resources:
+          limits: {cpus: "1", memory: 1G}
+  volumes:
+    jupyterlab-home: {}

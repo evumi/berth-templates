@@ -1,0 +1,66 @@
+id: etherpad
+name: Etherpad
+icon: etherpad
+website: https://etherpad.org
+description:
+  en: Etherpad, a real-time collaborative text editor. Pads, their revision history and chat live in a Berth-managed PostgreSQL database. Anyone with the address of a pad can edit it, so share links with care. Sign in to /admin as user "admin" with ADMIN_PASSWORD (Berth variables page). The HTTP API uses the legacy API-key method, so pass ETHERPAD_API_KEY as the apikey parameter (the built-in OAuth2 provider cannot add API clients without a settings file). Plugins cannot be installed (they would not survive a redeploy), and the online plugin catalogue and update check are turned off.
+  zh: Etherpad，多人实时协作的文本编辑器。文档（pad）、修订历史和聊天保存在 Berth 托管的 PostgreSQL 中。任何知道 pad 地址的人都可以编辑，请谨慎分享链接。用用户名 admin 和变量 ADMIN_PASSWORD 登录 /admin 管理页（在 Berth 变量页查看）。HTTP API 使用传统的 API 密钥方式：把 ETHERPAD_API_KEY 作为 apikey 参数传入（内置 OAuth2 在没有配置文件时无法添加 API 客户端）。不支持安装插件（重新部署后会丢失），在线插件目录和更新检查已关闭。
+databases:
+  - name: etherpad-postgres
+    kind: postgres
+    env_prefix: DB
+    # ueberdb2's pg driver sends no unsupported startup parameters; session mode is the safe default.
+    pool_mode: session
+    link_to: [etherpad]
+rollouts:
+  etherpad:
+    # Creates its tables on first start; keep a single copy running while that happens.
+    strategy: recreate
+    health_path: /health
+variables:
+  - key: ADMIN_PASSWORD
+    generate: password
+    description:
+      en: Password of the "admin" user for the /admin page.
+      zh: /admin 管理页中 admin 用户的密码。
+  - key: ETHERPAD_API_KEY
+    generate: secret
+    description:
+      en: API key for the HTTP API (the apikey parameter). Anyone holding it can read and change every pad.
+      zh: HTTP API 的密钥（apikey 参数）。持有它的人可以读取和修改所有 pad。
+compose: |
+  services:
+    etherpad:
+      # Etherpad 3.3.24, official image; pinned by manifest digest.
+      image: etherpad/etherpad@sha256:6292d5a7a19d713eddfba62da999c901147653355606c2044622174f172d2bc8
+      # The wrapper waits for the managed database (its host name does not resolve until it is
+      # up and Etherpad exits on the first failed connection), maps DB_PASSWORD to the DB_PASS
+      # name Etherpad reads, and writes the API key file from the variable so the key is stable.
+      command:
+        - /bin/sh
+        - -c
+        - |-
+          until node -e 'require("net").connect(+process.env.DB_PORT,process.env.DB_HOST).on("connect",function(){process.exit(0)}).on("error",function(){process.exit(1)})' 2>/dev/null; do sleep 2; done
+          export DB_PASS="$$DB_PASSWORD"
+          printf %s "$$ETHERPAD_API_KEY" > /opt/etherpad-lite/APIKEY.txt
+          cd src && exec node --require tsx/cjs node/server.ts
+      ports: ["9001"]
+      environment:
+        DB_TYPE: postgres
+        DB_HOST: ${DB_HOST}
+        DB_PORT: ${DB_PORT}
+        DB_NAME: ${DB_NAME}
+        DB_USER: ${DB_USER}
+        DB_PASSWORD: ${DB_PASSWORD}
+        ADMIN_PASSWORD: ${ADMIN_PASSWORD}
+        ETHERPAD_API_KEY: ${ETHERPAD_API_KEY}
+        AUTHENTICATION_METHOD: apikey
+        # Berth's ingress terminates TLS and appends the client address to X-Forwarded-For.
+        TRUST_PROXY: "true"
+        PRIVACY_UPDATE_CHECK: "false"
+        PRIVACY_PLUGIN_CATALOG: "false"
+      healthcheck:
+        start_period: 300s
+      deploy:
+        resources:
+          limits: {cpus: "1", memory: 768M}

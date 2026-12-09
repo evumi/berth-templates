@@ -1,0 +1,49 @@
+id: appsmith
+name: Appsmith
+icon: appsmith
+website: https://www.appsmith.com
+description:
+  en: Low-code platform for building internal tools, dashboards and admin panels on top of databases and APIs (Community Edition). This is upstream's single all-in-one image. It runs its own MongoDB, Redis, backend and web server inside one container, and everything it stores (apps, queries, datasource credentials, logs) lives on one volume. The first start takes several minutes. Then open the public URL and sign up; the first account becomes the instance administrator, and anyone who can reach the page can sign up afterwards until you restrict it under Admin Settings.
+  zh: 低代码平台（社区版），在数据库和 API 之上搭建内部工具、仪表盘和管理后台。使用官方的一体化镜像：MongoDB、Redis、后端和 Web 服务都运行在同一个容器内，所有数据（应用、查询、数据源凭据、日志）都保存在同一个数据卷中。首次启动需要几分钟。之后打开公网地址注册，第一个账号即为实例管理员；在你于“管理设置”中限制之前，任何能访问该页面的人都可以继续注册。
+rollouts:
+  appsmith:
+    # One embedded MongoDB on one volume: never run two copies.
+    strategy: recreate
+    health_path: /api/v1/health
+variables:
+  - key: APPSMITH_ENCRYPTION_PASSWORD
+    generate: password
+    description:
+      en: Encrypts datasource credentials stored in the embedded database. Keep it fixed, otherwise saved datasource passwords cannot be decrypted.
+      zh: 用于加密内置数据库中保存的数据源凭据。请保持固定，否则已保存的数据源密码将无法解密。
+  - key: APPSMITH_ENCRYPTION_SALT
+    generate: secret
+    description:
+      en: Salt used together with the encryption password. Keep it fixed.
+      zh: 与加密密码配合使用的盐值。请保持固定。
+  - key: APPSMITH_DISABLE_TELEMETRY
+    default: "true"
+    description:
+      en: true turns off Appsmith's anonymous usage reporting; set false to allow it.
+      zh: true 表示关闭 Appsmith 的匿名使用统计上报，设为 false 则允许。
+compose: |
+  services:
+    appsmith:
+      # Appsmith Community Edition v2.7.3 (latest release, 2026-12-02), official image; pinned by
+      # manifest digest. It supervises MongoDB, Redis, the Java backend, the RTS and Caddy itself.
+      image: appsmith/appsmith-ce@sha256:5d77d11240fb8f0348705e8162219bbfb474af380ad874536d1252577cf51ce4
+      ports: ["80"]
+      environment:
+        APPSMITH_ENCRYPTION_PASSWORD: ${APPSMITH_ENCRYPTION_PASSWORD}
+        APPSMITH_ENCRYPTION_SALT: ${APPSMITH_ENCRYPTION_SALT}
+        APPSMITH_DISABLE_TELEMETRY: ${APPSMITH_DISABLE_TELEMETRY}
+      volumes:
+        - appsmith-stacks:/appsmith-stacks
+      healthcheck:
+        # First start initialises MongoDB and builds the web assets.
+        start_period: 600s
+      deploy:
+        resources:
+          limits: {cpus: "2", memory: 2G}
+  volumes:
+    appsmith-stacks: {}

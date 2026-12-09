@@ -36,6 +36,8 @@ jobs:
     - run: go vet ./...
     - run: python3 -I -m unittest discover -s scripts -p 'test_*.py'
     - name: Validate with Berth's loader and installer, building dist/catalog.json
+      env:
+        BERTH_DIST_DIR: dist
       run: scripts/validate.sh berth
     - name: Install R2 publishing dependency
       if: env.PUBLISH == 'true'

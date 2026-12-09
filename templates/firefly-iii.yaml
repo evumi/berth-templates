@@ -1,0 +1,71 @@
+id: firefly-iii
+name: Firefly III
+icon: firefly-iii
+website: https://www.firefly-iii.org
+description:
+  en: "Personal finance manager for accounts, budgets, bills and reports. Data lives in a Berth-managed PostgreSQL database, attachments on a volume. The first account registered on the sign-in page becomes the owner; registration stays open afterwards for anyone who can reach the URL, so create yours right after installing. Recurring transactions are not automated: Firefly III needs something to call https://<public URL>/api/v1/cron/<token> once a day, Berth has no scheduler for template services, so use an external cron or uptime service. Set STATIC_CRON_TOKEN (32 characters) to enable that endpoint. Personal access tokens (Options, Profile, OAuth) need a one-time step first: run \"php artisan passport:client --personal\" in the service terminal."
+  zh: "个人财务管理，支持账户、预算、账单和报表。数据保存在 Berth 托管的 PostgreSQL 中，附件保存在卷里。登录页注册的第一个账户即为所有者；之后任何能访问该地址的人仍可注册，安装后请立即创建自己的账户。定期交易不会自动执行：Firefly III 需要有人每天访问一次 https://<公网地址>/api/v1/cron/<令牌>，而 Berth 不为模板服务提供定时任务，请使用外部的 cron 或监控服务，并先设置 32 个字符的 STATIC_CRON_TOKEN 来启用该接口。个人访问令牌（选项 > 个人资料 > OAuth）需要先在服务终端执行一次 \"php artisan passport:client --personal\" 才能创建。"
+databases:
+  - name: firefly-iii-postgres
+    kind: postgres
+    # Laravel prepares statements and runs migrations on one connection: session pooling.
+    pool_mode: session
+    env_prefix: DB
+    link_to: [firefly-iii]
+rollouts:
+  firefly-iii:
+    # Migrations run at start and uploads sit on a volume: never run two copies.
+    strategy: recreate
+    health_path: /healthcheck
+variables:
+  - key: APP_URL
+    required: true
+    description:
+      en: Public HTTPS address of this service without a trailing slash (the domain Berth assigns or yours). Firefly III builds every link and asset address from it.
+      zh: 本服务的公网 HTTPS 地址，末尾不带斜杠（Berth 分配的域名或自定义域名）。Firefly III 的所有链接和资源地址都由它生成。
+  - key: APP_KEY_RAW
+    generate: base64
+    description:
+      en: Random 32-byte key that encrypts sessions and stored secrets; the compose adds the base64 prefix Laravel accepts. Keep it fixed, changing it breaks stored data.
+      zh: 随机的 32 字节密钥，用于加密会话和已保存的敏感数据；compose 会加上 Laravel 支持的 base64 前缀。请保持不变，更换会导致已保存的数据无法解密。
+  - key: STATIC_CRON_TOKEN
+    default: ""
+    description:
+      en: "Optional token for https://<public URL>/api/v1/cron/<token>. It must be exactly 32 characters (for example the output of openssl rand -hex 16); leave empty to keep the cron endpoint off."
+      zh: "可选，用于 https://<公网地址>/api/v1/cron/<令牌> 的令牌，必须恰好 32 个字符（例如 openssl rand -hex 16 的输出）；留空则不启用 cron 接口。"
+  - key: TZ
+    default: UTC
+    description:
+      en: Time zone name, for example Europe/Amsterdam or Asia/Shanghai.
+      zh: 时区名称，例如 Europe/Amsterdam 或 Asia/Shanghai。
+compose: |
+  services:
+    firefly-iii:
+      # Firefly III v6.7.15, official image; pinned by manifest digest.
+      image: fireflyiii/core@sha256:f394519b738e72e55ad4f99916f30d04c2668709501a7f4267b50288ffe8db37
+      ports: ["8080"]
+      environment:
+        APP_URL: ${APP_URL}
+        APP_KEY: base64:${APP_KEY_RAW}
+        STATIC_CRON_TOKEN: ${STATIC_CRON_TOKEN}
+        TZ: ${TZ}
+        DB_CONNECTION: pgsql
+        DB_HOST: ${DB_HOST}
+        DB_PORT: ${DB_PORT}
+        DB_DATABASE: ${DB_NAME}
+        DB_USERNAME: ${DB_USER}
+        DB_PASSWORD: ${DB_PASSWORD}
+        # Berth's ingress terminates TLS in front of the container.
+        TRUSTED_PROXIES: "**"
+        APP_ENV: production
+        APP_LOG_LEVEL: warning
+        # Sessions in the database survive redeploys; the default file driver lives in the container.
+        SESSION_DRIVER: database
+      volumes:
+        # The path exists in the image and is owned by www-data, so the volume is writable.
+        - firefly-iii-upload:/var/www/html/storage/upload
+      deploy:
+        resources:
+          limits: {cpus: "1", memory: 1G}
+  volumes:
+    firefly-iii-upload: {}

@@ -1,0 +1,68 @@
+id: linkding
+name: linkding
+icon: linkding
+website: https://github.com/sissbruecker/linkding
+description:
+  en: Self-hosted bookmark manager with tags, search, page archives and a REST API. Data (SQLite database, favicons, uploads) lives on a volume. Sign in as the superuser (user name admin by default, password from the generated LD_SUPERUSER_PASSWORD variable, which you can reveal in Berth); create an API token under Settings, Integrations. This is the standard image; the "plus" image with a bundled browser for HTML snapshots is not used.
+  zh: 自托管书签管理器，支持标签、搜索、网页存档和 REST API。数据（SQLite 数据库、网站图标、上传文件）保存在数据卷中。用超级用户登录（用户名默认 admin，密码为自动生成的 LD_SUPERUSER_PASSWORD 变量，可在 Berth 中查看）；在“设置 → 集成”里创建 API 令牌。使用标准镜像，不含用于 HTML 快照的内置浏览器（plus 镜像）。
+rollouts:
+  linkding:
+    # SQLite on a volume has a single writer: never run two copies.
+    strategy: recreate
+    # linkding answers /health for any Host header (ALLOWED_HOSTS is "*" by default),
+    # so Berth's probe, which sends the node address as Host, passes.
+    health_path: /health
+variables:
+  - key: LD_SUPERUSER_NAME
+    default: "admin"
+    description:
+      en: User name of the superuser created on first start.
+      zh: 首次启动时创建的超级用户的用户名。
+  - key: LD_SUPERUSER_PASSWORD
+    generate: password
+    description:
+      en: Password of the superuser. Applied on first start only; changing it here later does not change an existing account.
+      zh: 超级用户的密码。仅在首次启动时生效，之后在此处修改不会改变已有账号的密码。
+  - key: LD_CSRF_TRUSTED_ORIGINS
+    default: ""
+    description:
+      en: Public origin used to open linkding, e.g. https://links.example.com. Leave empty to use the public URL assigned by Berth; set it when you add a custom domain, otherwise sign-in fails with a CSRF error.
+      zh: 访问 linkding 的公开地址，例如 https://links.example.com。留空时自动使用 Berth 分配的公网地址；绑定自定义域名后必须填写，否则登录会报 CSRF 错误。
+compose: |
+  services:
+    linkding:
+      # linkding 1.47.0, official image; pinned by manifest digest.
+      image: sissbruecker/linkding@sha256:e35cb50e0581178f245125ffaa909c565416c94c9f22ace305a7d234a4345522
+      # linkding keeps all state in /etc/linkding/data, which cannot be set and which Berth
+      # refuses as a mount path, so that directory (it ships a small task
+      # queue file) is moved onto the volume at /data and replaced by a link to it.
+      # chown -R does not follow a link, so the image's bootstrap.sh runs from a copy that
+      # points its one chown at the volume (otherwise files created as root by the
+      # migrations stay read-only for the web process: "attempt to write a readonly database").
+      # The CSRF origin must be the public https origin: the proxy forwards plain HTTP.
+      command:
+        - /bin/bash
+        - -c
+        - |
+          set -e
+          mkdir -p /data
+          cp -an /etc/linkding/data/. /data/
+          rm -rf /etc/linkding/data
+          ln -s /data /etc/linkding/data
+          chown www-data: /data
+          sed 's|chown -R www-data: /etc/linkding/data|chown -R www-data: /data|' bootstrap.sh > /tmp/bootstrap.sh
+          grep -q 'chown -R www-data: /data' /tmp/bootstrap.sh
+          export LD_CSRF_TRUSTED_ORIGINS="$${LD_CSRF_TRUSTED_ORIGINS:-$$BERTH_PUBLIC_URL}"
+          exec bash /tmp/bootstrap.sh
+      ports: ["9090"]
+      environment:
+        LD_SUPERUSER_NAME: ${LD_SUPERUSER_NAME}
+        LD_SUPERUSER_PASSWORD: ${LD_SUPERUSER_PASSWORD}
+        LD_CSRF_TRUSTED_ORIGINS: ${LD_CSRF_TRUSTED_ORIGINS}
+      volumes:
+        - linkding-data:/data
+      deploy:
+        resources:
+          limits: {cpus: "1", memory: 512M}
+  volumes:
+    linkding-data: {}

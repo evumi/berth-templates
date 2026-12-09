@@ -1,0 +1,56 @@
+id: bookstack
+name: BookStack
+icon: bookstack
+website: https://www.bookstackapp.com
+description:
+  en: "Wiki and documentation platform organised as shelves, books, chapters and pages. Content lives in a Berth-managed MySQL database and uploaded images and attachments on volumes. A new install has the default administrator admin@admin.com with the password 'password': sign in and change both immediately. Set the public address before the first deploy."
+  zh: "按书架、书籍、章节和页面组织的 Wiki 与文档平台。内容保存在 Berth 托管的 MySQL 中，上传的图片和附件保存在数据卷上。新安装的默认管理员是 admin@admin.com，密码为 password：登录后请立即修改邮箱和密码。首次部署前请填好公网地址。"
+databases:
+  - name: bookstack-mysql
+    kind: mysql
+    env_prefix: DB
+    link_to: [bookstack]
+rollouts:
+  bookstack:
+    # Migrations run at start and uploads sit on volumes: never run two copies.
+    strategy: recreate
+    health_path: /status
+variables:
+  - key: APP_URL
+    required: true
+    description:
+      en: Public HTTPS address of this service without a trailing slash, for example https://wiki.example.com (or the domain Berth assigns). BookStack builds every link and asset address from it.
+      zh: 本服务的公网 HTTPS 地址，末尾不带斜杠，例如 https://wiki.example.com（或 Berth 分配的域名）。BookStack 的所有链接和资源地址都由它生成。
+  - key: APP_KEY_RAW
+    generate: base64
+    description:
+      en: Random 32-byte key that encrypts sessions and cookies; the compose adds the base64 prefix BookStack expects. Keep it fixed, changing it signs everyone out.
+      zh: 随机的 32 字节密钥，用于加密会话和 Cookie；compose 会加上 BookStack 要求的 base64 前缀。请保持不变，更换后所有人都会被登出。
+compose: |
+  services:
+    bookstack:
+      # BookStack v26.12 (image 26.12.0, 2026-12-08): the maintained solidnerd image. It runs as
+      # www-data without s6, so no extra capabilities are needed.
+      image: solidnerd/bookstack@sha256:c8b9834444226cb23461617d0a843161fa02e4f7eb66de2b38b4cf2f8b6bcdab
+      # Apache listens on 8080 in this image.
+      ports: ["8080"]
+      environment:
+        APP_URL: ${APP_URL}
+        APP_KEY: base64:${APP_KEY_RAW}
+        DB_HOST: ${DB_HOST}
+        DB_PORT: ${DB_PORT}
+        DB_DATABASE: ${DB_NAME}
+        DB_USERNAME: ${DB_USER}
+        DB_PASSWORD: ${DB_PASSWORD}
+        # Berth's ingress terminates TLS in front of the container.
+        APP_PROXIES: "*"
+      volumes:
+        # Both paths exist in the image and are owned by www-data, so the volumes are writable.
+        - bookstack-public-uploads:/var/www/bookstack/public/uploads
+        - bookstack-storage-uploads:/var/www/bookstack/storage/uploads
+      deploy:
+        resources:
+          limits: {cpus: "1", memory: 512M}
+  volumes:
+    bookstack-public-uploads: {}
+    bookstack-storage-uploads: {}

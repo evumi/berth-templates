@@ -1,0 +1,96 @@
+id: verdaccio
+name: Verdaccio
+icon: verdaccio
+website: https://verdaccio.org
+description:
+  en: >-
+    Private npm registry and caching proxy for npmjs. Packages and the user file live on a volume.
+    The default Verdaccio setup lets anyone register an account and publish, so this template turns
+    registration off and requires a login for every read and write: the only account is the
+    administrator defined by ADMIN_USERNAME and ADMIN_PASSWORD (members and owners can reveal the password
+    in the variables). Sign in from npm with `npm login --registry <public address>`. There is no way to
+    add more accounts from the UI; change the variables and redeploy to change the administrator.
+  zh: >-
+    私有 npm 仓库，同时可作为 npmjs 的缓存代理。软件包和用户文件保存在存储卷里。
+    Verdaccio 默认允许任何人注册账号并发布包，所以本模板关闭了注册，并要求所有读写都先登录：
+    唯一的账号是由 ADMIN_USERNAME 和 ADMIN_PASSWORD 定义的管理员（成员和所有者可在变量页查看密码）。
+    在 npm 中用 `npm login --registry <公网地址>` 登录。无法在界面里添加更多账号；
+    如需更换管理员，修改变量后重新部署即可。
+rollouts:
+  verdaccio:
+    # Packages and the user file live on one volume: never run two copies.
+    strategy: recreate
+    health_path: /-/ping
+variables:
+  - key: ADMIN_USERNAME
+    default: "admin"
+    description:
+      en: Name of the only account. Letters and digits only.
+      zh: 唯一账号的用户名，只能用字母和数字。
+  - key: ADMIN_PASSWORD
+    generate: password
+    description:
+      en: Password of the administrator account, written to the user file at every start. Changing it here and redeploying changes the login.
+      zh: 管理员账号的密码，每次启动时写入用户文件。在这里修改并重新部署即可更换密码。
+compose: |
+  services:
+    verdaccio:
+      # Verdaccio 7.1.3 (Node.js 24, Alpine), official image, runs as uid 10001; pinned by manifest digest.
+      image: verdaccio/verdaccio@sha256:f11a75a4fbdcde2fc515b7e8ab77ce0d18844788ee2988dd7c374322c49b3750
+      # Berth cannot mount a config file and Verdaccio has no environment switch for registration,
+      # so the start-up script writes the config and the user file from the variables, then starts
+      # the stock command. The user file is rewritten every start with only the administrator.
+      command:
+        - /bin/sh
+        - -c
+        - |
+          set -e
+          export VERDACCIO_PUBLIC_URL="$${VERDACCIO_PUBLIC_URL:-$$BERTH_PUBLIC_URL}"
+          mkdir -p /verdaccio/storage/data
+          # bcrypt hash made with the bcryptjs module that Verdaccio's own htpasswd plugin uses.
+          HASH="$$(NODE_PATH=/usr/local/lib/node_modules/verdaccio/node_modules node -e 'process.stdout.write(require("bcryptjs").hashSync(process.env.ADMIN_PASSWORD, 10))')"
+          printf '%s:%s\n' "$$ADMIN_USERNAME" "$$HASH" > /verdaccio/storage/htpasswd
+          cat > /verdaccio/conf/config.yaml <<'CONF'
+          storage: /verdaccio/storage/data
+          plugins: /verdaccio/plugins
+          web:
+            title: Verdaccio
+          auth:
+            htpasswd:
+              file: /verdaccio/storage/htpasswd
+              max_users: -1
+          uplinks:
+            npmjs:
+              url: https://registry.npmjs.org/
+          packages:
+            '@*/*':
+              access: $$authenticated
+              publish: $$authenticated
+              unpublish: $$authenticated
+              proxy: npmjs
+            '**':
+              access: $$authenticated
+              publish: $$authenticated
+              unpublish: $$authenticated
+              proxy: npmjs
+          # The default is 10 MB, too small for packages with binaries or bundled assets.
+          max_body_size: 100mb
+          server:
+            keepAliveTimeout: 60
+            # Berth's ingress appends the client address to X-Forwarded-For.
+            trustProxy: 10.0.0.0/8
+          log: { type: stdout, format: pretty, level: http }
+          CONF
+          exec verdaccio --config /verdaccio/conf/config.yaml --listen "$$VERDACCIO_PROTOCOL://$$VERDACCIO_ADDRESS:$$VERDACCIO_PORT"
+      ports: ["4873"]
+      environment:
+        ADMIN_USERNAME: ${ADMIN_USERNAME}
+        ADMIN_PASSWORD: ${ADMIN_PASSWORD}
+      volumes:
+        # Declared as a VOLUME in the image, owned by uid 10001, so the named volume is writable.
+        - verdaccio-storage:/verdaccio/storage
+      deploy:
+        resources:
+          limits: {cpus: "1", memory: 512M}
+  volumes:
+    verdaccio-storage: {}

@@ -1,0 +1,118 @@
+id: gitea
+name: Gitea
+icon: gitea
+website: https://about.gitea.com
+description:
+  en: >-
+    Self-hosted Git service with repositories, pull requests, issues, packages and a web UI.
+    Repositories and uploads live on a volume and accounts and issues in a Berth-managed PostgreSQL database.
+    The administrator is created on the first start from ADMIN_USERNAME, ADMIN_EMAIL and ADMIN_PASSWORD
+    (the password is in the variables; members and owners can reveal it), and public registration is off by default.
+    Clone and push over HTTPS only: SSH cloning is not available on Berth, so the SSH server is disabled and
+    clone URLs show HTTPS. Use an access token or your password as the HTTPS credential.
+  zh: >-
+    自托管 Git 服务，提供代码仓库、合并请求、议题、软件包和 Web 界面。
+    仓库和上传文件保存在存储卷里，账号和议题保存在 Berth 托管的 PostgreSQL 中。
+    首次启动会用 ADMIN_USERNAME、ADMIN_EMAIL 和 ADMIN_PASSWORD 创建管理员（密码在变量里，成员和所有者可查看），
+    默认关闭公开注册。只能通过 HTTPS 克隆和推送：Berth 上无法使用 SSH 克隆，因此已关闭 SSH 服务，克隆地址只显示 HTTPS。
+    HTTPS 凭据可使用访问令牌或登录密码。
+databases:
+  - name: gitea-postgres
+    kind: postgres
+    env_prefix: PG
+    # Gitea's xorm driver uses prepared statements; keep them session-affine.
+    pool_mode: session
+    link_to: [gitea]
+rollouts:
+  gitea:
+    # Repositories sit on one volume and migrations run at start: never run two copies.
+    strategy: recreate
+    health_path: /api/healthz
+variables:
+  - key: ADMIN_USERNAME
+    default: "gitea_admin"
+    description:
+      en: Username of the first administrator, created on the first start only ("admin" is reserved by Gitea).
+      zh: 首个管理员的用户名，仅在首次启动时创建（Gitea 保留了 "admin"，不能使用）。
+  - key: ADMIN_EMAIL
+    required: true
+    description:
+      en: Email address of the first administrator.
+      zh: 首个管理员的邮箱。
+  - key: ADMIN_PASSWORD
+    generate: password
+    description:
+      en: Password of the first administrator, used on the first start only. Change it in Gitea afterwards if you like; later edits here have no effect.
+      zh: 首个管理员的密码，仅首次启动时使用。之后可在 Gitea 里修改，再改这里不会生效。
+  - key: SECRET_KEY
+    generate: secret
+    description:
+      en: Gitea's secret key, which encrypts two-factor and other stored secrets. Keep it stable; changing it makes those secrets unreadable.
+      zh: Gitea 的密钥，用于加密两步验证等已保存的机密。请保持不变，更换后这些机密将无法解密。
+  - key: DISABLE_REGISTRATION
+    default: "true"
+    description:
+      en: true stops people from registering themselves, so only the administrator creates accounts; false opens registration.
+      zh: true 表示禁止自行注册，只有管理员能创建账号；false 表示开放注册。
+  - key: PUBLIC_URL
+    default: ""
+    description:
+      en: Public HTTPS address of this service, used in clone URLs and links. Leave empty to use the address Berth assigns; set it when you add your own domain.
+      zh: 本服务的公网 HTTPS 地址，用于克隆地址和链接。留空则使用 Berth 分配的地址；绑定自己的域名后请填写。
+compose: |
+  services:
+    gitea:
+      # Gitea 28.4.0, rootless image (runs as git, uid 1000); pinned by manifest digest.
+      image: gitea/gitea@sha256:15ab7fadb44981a2b781f40c712cad07066197f395100ea1c6326e14e5bb073a
+      # The image's entrypoint writes app.ini once and then runs this command. Berth starts the app and
+      # its database together and the database name does not resolve until it is up, so wait for it,
+      # map the database and URL settings onto GITEA__ keys, migrate, create the administrator if
+      # missing (a second run just fails and is ignored) and then serve.
+      command:
+        - sh
+        - -c
+        - >-
+          until nc -z "$$PG_HOST" "$$PG_PORT"; do sleep 2; done;
+          url="$${PUBLIC_URL:-$$BERTH_PUBLIC_URL}"; url="$${url%/}";
+          host="$${url#*://}"; host="$${host%%[:/]*}";
+          export GITEA__server__ROOT_URL="$$url/" GITEA__server__DOMAIN="$$host"
+          GITEA__server__SSH_DOMAIN="$$host"
+          GITEA__database__HOST="$$PG_HOST:$$PG_PORT" GITEA__database__USER="$$PG_USER"
+          GITEA__database__PASSWD="$$PG_PASSWORD" GITEA__database__NAME="$$PG_NAME";
+          environment-to-ini --config "$$GITEA_APP_INI" &&
+          until gitea -c "$$GITEA_APP_INI" migrate; do sleep 3; done;
+          gitea -c "$$GITEA_APP_INI" admin user create --admin --must-change-password=false
+          --username "$$ADMIN_USERNAME" --email "$$ADMIN_EMAIL" --password "$$ADMIN_PASSWORD" || true;
+          exec gitea -c "$$GITEA_APP_INI" web
+      ports: ["3000"]
+      environment:
+        PG_HOST: ${PG_HOST}
+        PG_PORT: ${PG_PORT}
+        PG_USER: ${PG_USER}
+        PG_PASSWORD: ${PG_PASSWORD}
+        PG_NAME: ${PG_NAME}
+        ADMIN_USERNAME: ${ADMIN_USERNAME}
+        ADMIN_EMAIL: ${ADMIN_EMAIL}
+        ADMIN_PASSWORD: ${ADMIN_PASSWORD}
+        PUBLIC_URL: ${PUBLIC_URL}
+        # Berth only allows volumes outside system directories, so app.ini (with the generated
+        # internal token and JWT secrets) lives on the data volume instead of /etc/gitea.
+        GITEA_APP_INI: /var/lib/gitea/conf/app.ini
+        GITEA__database__DB_TYPE: postgres
+        GITEA__database__SSL_MODE: disable
+        GITEA__security__INSTALL_LOCK: "true"
+        GITEA__security__SECRET_KEY: ${SECRET_KEY}
+        GITEA__service__DISABLE_REGISTRATION: ${DISABLE_REGISTRATION}
+        GITEA__server__DISABLE_SSH: "true"
+        GITEA__server__START_SSH_SERVER: "false"
+        GITEA__log__MODE: console
+      volumes:
+        - gitea-data:/var/lib/gitea
+      healthcheck:
+        test: ["CMD", "curl", "-f", "http://localhost:3000/api/healthz"]
+        start_period: 300s
+      deploy:
+        resources:
+          limits: {cpus: "1", memory: 1G}
+  volumes:
+    gitea-data: {}

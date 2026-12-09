@@ -1,0 +1,36 @@
+id: triliumnext
+name: Trilium Notes
+icon: triliumnext
+website: https://github.com/TriliumNext/Trilium
+description:
+  en: "Hierarchical note-taking application with rich text, code and diagram notes, a web app and desktop and mobile sync. This is the maintained TriliumNext project (the original zadam/trilium is no longer updated). Notes, attachments and configuration live in one data directory on a volume. The first visit asks you to create a new document and set the password; there are no other accounts."
+  zh: "层级式笔记应用，支持富文本、代码和图表笔记，提供网页端以及桌面和移动端同步。这是仍在维护的 TriliumNext 项目（原 zadam/trilium 已停止更新）。笔记、附件和配置都保存在卷中的一个数据目录里。首次访问时会让你新建文档并设置密码，没有其他账户。"
+rollouts:
+  triliumnext:
+    # One SQLite database with a single writer: never run two copies.
+    strategy: recreate
+    health_path: /api/health-check
+variables:
+  - key: TZ
+    default: UTC
+    description:
+      en: Time zone name used for note timestamps and scheduled scripts, for example Europe/Berlin or Asia/Shanghai.
+      zh: 笔记时间戳和定时脚本使用的时区名称，例如 Europe/Berlin 或 Asia/Shanghai。
+compose: |
+  services:
+    triliumnext:
+      # Trilium Notes v0.108.0 (TriliumNext), official image; pinned by manifest digest.
+      image: ghcr.io/triliumnext/trilium@sha256:2d4031c311d6395efddd29a006f2c4fab6b785aea35773ad0357d74c5fe90c43
+      ports: ["8080"]
+      environment:
+        TZ: ${TZ}
+        # Berth's ingress terminates TLS and sets X-Forwarded-*; without this Express ignores it and
+        # rate-limits every client as the proxy address. The value is proxy-addr syntax (private ranges).
+        TRILIUM_NETWORK_TRUSTEDREVERSEPROXY: "loopback, linklocal, uniquelocal"
+      volumes:
+        - triliumnext-data:/home/node/trilium-data
+      deploy:
+        resources:
+          limits: {cpus: "1", memory: 1G}
+  volumes:
+    triliumnext-data: {}

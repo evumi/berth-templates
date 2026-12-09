@@ -1,0 +1,75 @@
+id: keycloak
+name: Keycloak
+icon: keycloak
+website: https://www.keycloak.org
+description:
+  en: Identity and access management with single sign-on, OpenID Connect, OAuth 2.0 and SAML. Realms, users and clients are stored in the managed PostgreSQL. Sign in to the admin console at <public URL>/admin with the bootstrap administrator below, then create a realm of your own and a permanent admin in it. Starting takes one to two minutes. The management and metrics port is not published.
+  zh: 身份与访问管理服务，支持单点登录、OpenID Connect、OAuth 2.0 和 SAML。领域、用户和客户端都存放在托管 PostgreSQL 中。用下面的引导管理员登录 <公网地址>/admin 管理控制台，然后创建自己的领域和长期使用的管理员。启动需要一到两分钟。管理与监控端口不对外发布。
+databases:
+  - name: keycloak-postgres
+    kind: postgres
+    env_prefix: PG
+    pool_mode: session
+    link_to: [keycloak]
+rollouts:
+  keycloak:
+    # Schema migrations run at start-up and the Infinispan cache is local: never run two copies.
+    strategy: recreate
+    health_path: /health/ready
+variables:
+  - key: KC_HOSTNAME
+    required: true
+    description:
+      en: Public HTTPS address of this service including https:// (the domain Berth assigns or yours). Keycloak builds every redirect and token issuer from it.
+      zh: 本服务的公网 HTTPS 地址，需包含 https://（Berth 分配的域名或自定义域名）。Keycloak 的所有跳转地址和令牌 issuer 都由它生成。
+  - key: KC_BOOTSTRAP_ADMIN_USERNAME
+    default: admin
+    description:
+      en: Username of the temporary bootstrap administrator in the master realm, created on first start only.
+      zh: master 领域中临时引导管理员的用户名，仅在首次启动时创建。
+  - key: KC_BOOTSTRAP_ADMIN_PASSWORD
+    generate: password
+    description:
+      en: Password of the bootstrap administrator. Used only on first start; changing it later has no effect.
+      zh: 引导管理员的密码。仅首次启动时使用，之后修改不会生效。
+compose: |
+  services:
+    keycloak:
+      # Keycloak 26.8.2, official Quay image; pinned by manifest digest.
+      image: quay.io/keycloak/keycloak@sha256:b12c63c23040beff917078db3d32acfefae21383dc96362cd4b47dd7a9e3ec43
+      # Production mode: the image has no shell wrapper to build options from, so everything
+      # is passed as KC_ environment variables.
+      command: ["start"]
+      ports: ["8080"]
+      environment:
+        KC_HOSTNAME: ${KC_HOSTNAME}
+        # Berth's ingress terminates TLS and sends X-Forwarded-* headers.
+        KC_PROXY_HEADERS: xforwarded
+        KC_HTTP_ENABLED: "true"
+        KC_HTTP_PORT: "8080"
+        KC_HEALTH_ENABLED: "true"
+        # Since 26.0 health lives on management port 9000, which Berth does not probe; this serves
+        # /health/ready on the main port so Berth waits for the real bootstrap (about 75 s here).
+        KC_LEGACY_OBSERVABILITY_INTERFACE: "true"
+        KC_DB: postgres
+        PG_HOST: ${PG_HOST}
+        PG_PORT: ${PG_PORT}
+        PG_PASSWORD: ${PG_PASSWORD}
+        KC_DB_URL_HOST: ${PG_HOST}
+        KC_DB_URL_PORT: ${PG_PORT}
+        KC_DB_URL_DATABASE: ${PG_NAME}
+        KC_DB_USERNAME: ${PG_USER}
+        KC_DB_PASSWORD: ${PG_PASSWORD}
+        KC_BOOTSTRAP_ADMIN_USERNAME: ${KC_BOOTSTRAP_ADMIN_USERNAME}
+        KC_BOOTSTRAP_ADMIN_PASSWORD: ${KC_BOOTSTRAP_ADMIN_PASSWORD}
+        # Fixed heap that fits the 1.5G limit with room for metaspace and threads.
+        JAVA_OPTS_KC_HEAP: "-Xms256m -Xmx768m"
+      volumes:
+        - keycloak-data:/opt/keycloak/data
+      healthcheck:
+        start_period: 300s
+      deploy:
+        resources:
+          limits: {cpus: "1.5", memory: 1536M}
+  volumes:
+    keycloak-data: {}

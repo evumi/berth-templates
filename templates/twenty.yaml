@@ -1,0 +1,121 @@
+id: twenty
+name: Twenty
+icon: twenty
+website: https://twenty.com
+description:
+  en: Open-source CRM for people, companies, deals and tasks. Records live in Berth-managed PostgreSQL, attachments on a volume, and Redis is managed by Berth. It runs a server and a background worker from the same image. The first start creates the schema and takes a few minutes; then open the public URL and sign up, which creates the first workspace and its administrator. Outgoing email (invitations, password reset) and Google or Microsoft sign-in need extra settings this template does not provide.
+  zh: 开源 CRM，管理联系人、公司、商机和任务。业务数据保存在 Berth 托管的 PostgreSQL 中，附件保存在数据卷中，Redis 由 Berth 托管。同一个镜像分为服务端和后台任务两个服务运行。首次启动要创建数据库结构，需要几分钟；之后打开公网地址注册，即创建第一个工作区及其管理员。发送邮件（邀请、重置密码）以及 Google、Microsoft 登录需要另外配置，本模板未提供。
+databases:
+  - name: twenty-postgres
+    kind: postgres
+    env_prefix: PG
+    # Migrations take advisory locks and TypeORM keeps session state.
+    pool_mode: session
+    link_to: [twenty, twenty-worker]
+  - name: twenty-redis
+    kind: redis
+    env_prefix: REDIS
+    link_to: [twenty, twenty-worker]
+rollouts:
+  twenty:
+    # Runs database migrations at start and owns the attachment volume: never run two copies.
+    strategy: recreate
+    health_path: /healthz
+  twenty-worker:
+    strategy: recreate
+variables:
+  - key: APP_SECRET
+    generate: secret
+    description:
+      en: Signs login tokens and encrypts stored secrets. Must stay fixed, otherwise everyone is signed out and stored secrets become unreadable.
+      zh: 签发登录令牌并加密已保存的密文。必须固定，否则所有人会被登出，已保存的密文无法解密。
+  - key: SERVER_URL
+    default: ""
+    description:
+      en: Public HTTPS address of this Twenty, used in links and sign-in redirects. Leave empty to use the address Berth assigns; set it when you add your own domain.
+      zh: Twenty 的公网 HTTPS 地址，用于链接和登录跳转。留空则使用 Berth 分配的地址；绑定自有域名后在此填写。
+compose: |
+  services:
+    twenty:
+      # Twenty v2.70.0, official image; pinned by manifest digest.
+      image: twentycrm/twenty@sha256:3f86c5152487c15c03a38f39532099f28a40f87c91a284737e1c2232c79361c9
+      # The image's entrypoint runs its migration step immediately and exits on the first failed
+      # database connection, but Berth's managed database is not resolvable for the first
+      # 15-60 s. So the entrypoint's migration step is switched off (DISABLE_DB_MIGRATIONS) and
+      # the same steps run here after waiting for the database.
+      command:
+        - sh
+        - -c
+        - |
+          export SERVER_URL="$${SERVER_URL:-$$BERTH_PUBLIC_URL}"
+          until psql -tAc 'SELECT 1' "$$PG_DATABASE_URL" >/dev/null 2>&1; do echo "waiting for the database"; sleep 3; done
+          has_schema=$$(psql -tAc "SELECT EXISTS (SELECT 1 FROM information_schema.schemata WHERE schema_name = 'core')" "$$PG_DATABASE_URL")
+          # Each one-shot command boots the whole Nest app (about 100 s under gVisor). They only
+          # matter for a new database or a new version, so a marker on the data volume records
+          # that this version already ran them and later restarts go straight to the server.
+          marker="/app/packages/twenty-server/.local-storage/.berth-prepared-$$APP_VERSION"
+          if [ ! -f "$$marker" ]; then
+            bad=
+            if [ "$$has_schema" = "f" ]; then
+              yarn database:init:prod || exit 1
+            else
+              yarn command:prod cache:flush || true
+            fi
+            yarn command:prod upgrade || { bad=1; echo "upgrade finished with errors"; }
+            [ "$$has_schema" = "f" ] || yarn command:prod cache:flush || true
+            yarn command:prod cron:register:all || bad=1
+            [ -n "$$bad" ] || touch "$$marker"
+          fi
+          exec node dist/main
+      ports: ["3000"]
+      environment:
+        NODE_PORT: "3000"
+        SERVER_URL: ${SERVER_URL}
+        APP_SECRET: ${APP_SECRET}
+        PG_DATABASE_URL: ${PG_URL}
+        REDIS_URL: ${REDIS_URL}
+        DISABLE_DB_MIGRATIONS: "true"
+        DISABLE_CRON_JOBS_REGISTRATION: "true"
+        STORAGE_TYPE: local
+        STORAGE_LOCAL_PATH: .local-storage
+      # The path exists in the image owned by the node user, so the volume inherits it.
+      volumes:
+        - twenty-data:/app/packages/twenty-server/.local-storage
+      healthcheck:
+        # Start-up runs several one-shot commands before the server listens (about 6 minutes).
+        start_period: 900s
+      deploy:
+        resources:
+          limits: {cpus: "1.5", memory: 1536M}
+    twenty-worker:
+      image: twentycrm/twenty@sha256:3f86c5152487c15c03a38f39532099f28a40f87c91a284737e1c2232c79361c9
+      # Wait until the server has migrated the database (it answers /healthz only afterwards).
+      # The worker listens on nothing and Berth wants a port per service, so a small listener
+      # that keeps connections open runs beside it (Berth's probe treats an instant close as
+      # "not listening yet"). It dies with the container, whose main process is the worker.
+      command:
+        - sh
+        - -c
+        - |
+          export SERVER_URL="$${SERVER_URL:-http://twenty:3000}"
+          until curl -fsS -o /dev/null http://twenty:3000/healthz; do echo "waiting for the server"; sleep 5; done
+          node -e 'const s=require("net").createServer(c=>{setTimeout(()=>c.destroy(),30000)});s.listen(9393,"0.0.0.0")' &
+          exec yarn worker:prod
+      expose: ["9393"]
+      environment:
+        SERVER_URL: ${SERVER_URL}
+        APP_SECRET: ${APP_SECRET}
+        PG_DATABASE_URL: ${PG_URL}
+        REDIS_URL: ${REDIS_URL}
+        DISABLE_DB_MIGRATIONS: "true"
+        DISABLE_CRON_JOBS_REGISTRATION: "true"
+        STORAGE_TYPE: local
+        STORAGE_LOCAL_PATH: .local-storage
+      healthcheck:
+        # Covers the wait for the server's first migration.
+        start_period: 900s
+      deploy:
+        resources:
+          limits: {cpus: "1", memory: 1280M}
+  volumes:
+    twenty-data: {}

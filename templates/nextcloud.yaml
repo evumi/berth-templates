@@ -1,0 +1,84 @@
+id: nextcloud
+name: Nextcloud
+icon: nextcloud
+website: https://nextcloud.com
+description:
+  en: Self-hosted file sync and share platform with WebDAV, calendar, contacts and an app store. Files and the installed apps live on the data volume, accounts and metadata in a Berth-managed PostgreSQL database, and Redis handles file locking and caching. The administrator account is created on first start (the generated password is on the Variables page). The first start copies the application into the volume and installs it, which takes a few minutes. Background jobs run in the default AJAX mode (on page loads); there is no separate cron container.
+  zh: 自托管的文件同步与分享平台，支持 WebDAV、日历、通讯录和应用商店。文件和已安装的应用保存在数据卷中，账号和元数据保存在 Berth 托管的 PostgreSQL 中，Redis 负责文件锁和缓存。管理员账号在首次启动时自动创建（生成的密码可在变量页查看）。首次启动需要把程序复制到数据卷并完成安装，约需几分钟。后台任务使用默认的 AJAX 模式（随页面访问触发），没有单独的 cron 容器。
+databases:
+  - name: nextcloud-postgres
+    kind: postgres
+    env_prefix: POSTGRES
+    # Nextcloud uses prepared statements and long transactions, which transaction pooling breaks.
+    pool_mode: session
+    link_to: [nextcloud]
+  - name: nextcloud-redis
+    kind: redis
+    env_prefix: REDIS
+    link_to: [nextcloud]
+rollouts:
+  nextcloud:
+    # Application code, config and data on one volume: never run two copies.
+    strategy: recreate
+    health_path: /status.php
+variables:
+  - key: NEXTCLOUD_ADMIN_USER
+    default: "admin"
+    description:
+      en: Username of the administrator account. Only used on the first start.
+      zh: 管理员账号的用户名。仅在首次启动时使用。
+  - key: NEXTCLOUD_ADMIN_PASSWORD
+    generate: password
+    description:
+      en: Password of the administrator account. Only used on the first start; change it later in Nextcloud.
+      zh: 管理员账号的密码。仅在首次启动时使用，之后请在 Nextcloud 内修改。
+  - key: NEXTCLOUD_DOMAIN
+    default: ""
+    description:
+      en: Public host name without https://, e.g. cloud.example.com. Leave empty to use the host name assigned by Berth.
+      zh: 公开域名，不带 https://，例如 cloud.example.com。留空则使用 Berth 分配的域名。
+compose: |
+  services:
+    nextcloud:
+      # Nextcloud 35.0.3, official Apache image; pinned by manifest digest.
+      image: nextcloud@sha256:8b59ac6b521409e84ae084429f1cc9e4b381aa39d836ac38f7a03e9fb913fd9f
+      # The image's entrypoint only installs when its first argument is apache2-foreground, so
+      # the wrapper waits for the databases (their host names do not resolve until they are
+      # up), derives the public host name, then calls the entrypoint itself.
+      command:
+        - /bin/bash
+        - -c
+        - |-
+          until (exec 3<>/dev/tcp/$$POSTGRES_HOST/$$POSTGRES_PORT) 2>/dev/null && (exec 3<>/dev/tcp/$$REDIS_HOST/$$REDIS_PORT) 2>/dev/null; do sleep 2; done
+          H="$${NEXTCLOUD_DOMAIN:-$${BERTH_PUBLIC_URL#*://}}"
+          export NEXTCLOUD_TRUSTED_DOMAINS="$$H" OVERWRITEHOST="$$H" OVERWRITECLIURL="https://$$H"
+          exec /entrypoint.sh apache2-foreground
+      ports: ["80"]
+      environment:
+        NEXTCLOUD_ADMIN_USER: ${NEXTCLOUD_ADMIN_USER}
+        NEXTCLOUD_ADMIN_PASSWORD: ${NEXTCLOUD_ADMIN_PASSWORD}
+        NEXTCLOUD_DOMAIN: ${NEXTCLOUD_DOMAIN}
+        POSTGRES_HOST: ${POSTGRES_HOST}
+        POSTGRES_PORT: ${POSTGRES_PORT}
+        POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+        POSTGRES_USER: ${POSTGRES_USER}
+        POSTGRES_DB: ${POSTGRES_NAME}
+        REDIS_HOST: ${REDIS_HOST}
+        REDIS_PORT: ${REDIS_PORT}
+        REDIS_PASSWORD: ${REDIS_PASSWORD}
+        # The name the image reads (also visible to occ and cron, unlike an export in the wrapper).
+        REDIS_HOST_PASSWORD: ${REDIS_PASSWORD}
+        # Berth's ingress terminates TLS and forwards plain HTTP from its mesh addresses.
+        OVERWRITEPROTOCOL: https
+        APACHE_DISABLE_REWRITE_IP: "1"
+        TRUSTED_PROXIES: 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16
+      volumes:
+        - nextcloud-html:/var/www/html
+      healthcheck:
+        # First start copies the application into the volume and installs it.
+        start_period: 600s
+      deploy:
+        resources:
+          limits: {cpus: "1", memory: 1G}
+  volumes:
+    nextcloud-html: {}

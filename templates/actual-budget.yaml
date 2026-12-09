@@ -1,0 +1,30 @@
+id: actual-budget
+name: Actual Budget
+icon: actual-budget
+website: https://actualbudget.org
+description:
+  en: Local-first personal finance and budgeting app; this is its sync server. Budget files, accounts and the server password are stored in the volume (SQLite). Open the public URL and choose a server password on first visit, then create or import a budget. HTTPS is required by the browser app and is provided by Berth.
+  zh: 本地优先的个人财务与预算应用，此处运行的是它的同步服务器。预算文件、账户和服务器密码都保存在数据卷里（SQLite）。首次打开公网地址时设置服务器密码，然后新建或导入预算。浏览器端需要 HTTPS，Berth 已提供。
+rollouts:
+  actual-budget:
+    # SQLite files with a single writer: never run two copies at once.
+    strategy: recreate
+    health_path: /health
+compose: |
+  services:
+    actual-budget:
+      # Actual Server 26.12.0, official image; pinned by manifest digest.
+      image: actualbudget/actual-server@sha256:8d54b6672b0f006b24280899baa16feb84f68b4e79b14040aaaed4227ebe3316
+      ports: ["5006"]
+      environment:
+        # Uploads of large budget files; the default 20 MB request limit is too small for some.
+        ACTUAL_UPLOAD_FILE_SIZE_LIMIT_MB: "100"
+        ACTUAL_UPLOAD_SYNC_ENCRYPTED_FILE_SYNC_SIZE_LIMIT_MB: "100"
+        ACTUAL_UPLOAD_FILE_SYNC_SIZE_LIMIT_MB: "100"
+      volumes:
+        - actual-budget-data:/data
+      deploy:
+        resources:
+          limits: {cpus: "1", memory: 512M}
+  volumes:
+    actual-budget-data: {}

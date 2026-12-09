@@ -1,0 +1,101 @@
+id: authentik
+name: authentik
+icon: authentik
+website: https://goauthentik.io
+description:
+  en: Identity provider and single sign-on (OIDC, SAML, LDAP, proxy) with a web admin interface. Runs as a server and a background worker on one PostgreSQL database managed by Berth; no Redis is needed. The administrator akadmin is created from the variables. Open the public URL and sign in as akadmin with the bootstrap password (reveal it in Berth). The initial-setup page is not used. Uploaded media (icons, logos) and custom templates live on the server's volumes; the worker has no volume, so files it fetches are lost when it restarts.
+  zh: 身份提供方与单点登录平台（OIDC、SAML、LDAP、反向代理），带网页管理界面。分为 server 和后台 worker 两个服务，共用 Berth 托管的一个 PostgreSQL，不需要 Redis。管理员 akadmin 由变量创建，不使用初始设置页：打开公网地址，用 akadmin 和引导密码（可在 Berth 变量页查看）登录。上传的媒体（图标、Logo）和自定义模板保存在 server 的卷上；worker 没有卷，它自行抓取的文件会在重启后丢失。
+databases:
+  - name: authentik-postgres
+    kind: postgres
+    env_prefix: AUTHENTIK_POSTGRESQL_
+    # Django uses server-side cursors and prepared statements: transaction pooling would break them.
+    pool_mode: session
+    link_to: [authentik, authentik-worker]
+rollouts:
+  authentik:
+    # Runs the schema migrations at start-up and owns the media volume.
+    strategy: recreate
+    health_path: /-/health/live/
+variables:
+  - key: AUTHENTIK_SECRET_KEY
+    generate: secret
+    description:
+      en: Signs sessions and encrypts stored secrets. It stays the same across restarts; changing it later locks you out of stored credentials.
+      zh: 用于签发会话并加密已保存的密钥，重启后保持不变；之后更改会导致已保存的凭据无法使用。
+  - key: AUTHENTIK_WEB__BASE_URL
+    required: true
+    description:
+      en: Public HTTPS address of this service (the domain Berth assigns or yours, e.g. https://sso.example.com). authentik refuses to run without it; it builds links and the OIDC issuer from it, so do not change it once applications depend on it.
+      zh: 本服务的公网 HTTPS 地址（Berth 分配的域名或自定义域名，例如 https://sso.example.com）。authentik 缺少它无法运行，链接和 OIDC issuer 都由它生成，应用接入后请勿更改。
+  - key: AUTHENTIK_BOOTSTRAP_PASSWORD
+    generate: password
+    description:
+      en: Password of the built-in administrator akadmin, applied on the first start only. Members and owners can reveal it in Berth.
+      zh: 内置管理员 akadmin 的密码，仅在首次启动时生效。成员和所有者可在 Berth 变量页查看。
+  - key: AUTHENTIK_BOOTSTRAP_TOKEN
+    generate: secret
+    description:
+      en: API token for akadmin, created on the first start only (send it as a Bearer token to /api/v3/). Members and owners can reveal it in Berth; delete it in authentik when you no longer need it.
+      zh: akadmin 的 API 令牌，仅在首次启动时创建（作为 Bearer 令牌访问 /api/v3/）。成员和所有者可在 Berth 变量页查看；不再需要时请在 authentik 中删除。
+  - key: AUTHENTIK_BOOTSTRAP_EMAIL
+    required: true
+    description:
+      en: Email address of akadmin, applied on the first start only.
+      zh: akadmin 的邮箱，仅在首次启动时生效。
+compose: |
+  services:
+    authentik:
+      # authentik 2026.11.0, official image; pinned by manifest digest.
+      image: ghcr.io/goauthentik/server@sha256:2621c13c611ef730d1c8bbc807bd4d7e2e786738347352f1c9cc05dcbd005398
+      command: ["server"]
+      ports: ["9000"]
+      environment:
+        AUTHENTIK_SECRET_KEY: ${AUTHENTIK_SECRET_KEY}
+        AUTHENTIK_WEB__BASE_URL: ${AUTHENTIK_WEB__BASE_URL}
+        AUTHENTIK_BOOTSTRAP_PASSWORD: ${AUTHENTIK_BOOTSTRAP_PASSWORD}
+        AUTHENTIK_BOOTSTRAP_TOKEN: ${AUTHENTIK_BOOTSTRAP_TOKEN}
+        AUTHENTIK_BOOTSTRAP_EMAIL: ${AUTHENTIK_BOOTSTRAP_EMAIL}
+        AUTHENTIK_POSTGRESQL__HOST: ${AUTHENTIK_POSTGRESQL__HOST}
+        AUTHENTIK_POSTGRESQL__PORT: ${AUTHENTIK_POSTGRESQL__PORT}
+        AUTHENTIK_POSTGRESQL__USER: app
+        AUTHENTIK_POSTGRESQL__NAME: app
+        AUTHENTIK_POSTGRESQL__PASSWORD: ${AUTHENTIK_POSTGRESQL__PASSWORD}
+        AUTHENTIK_POSTGRESQL__SSLMODE: disable
+        AUTHENTIK_DISABLE_UPDATE_CHECK: "true"
+        AUTHENTIK_ERROR_REPORTING__ENABLED: "false"
+      healthcheck:
+        # First start runs ~230 migrations (several minutes on a volume-backed database); the worker waits for them.
+        test: ["CMD", "ak", "healthcheck"]
+        start_period: 600s
+      volumes:
+        - authentik-media:/media
+        - authentik-templates:/templates
+      deploy:
+        resources:
+          limits: {cpus: "1.5", memory: 1536M}
+    authentik-worker:
+      image: ghcr.io/goauthentik/server@sha256:2621c13c611ef730d1c8bbc807bd4d7e2e786738347352f1c9cc05dcbd005398
+      command: ["worker"]
+      expose: ["9300"]
+      environment:
+        AUTHENTIK_WEB__BASE_URL: ${AUTHENTIK_WEB__BASE_URL}
+        AUTHENTIK_SECRET_KEY: ${AUTHENTIK_SECRET_KEY}
+        AUTHENTIK_POSTGRESQL__HOST: ${AUTHENTIK_POSTGRESQL__HOST}
+        AUTHENTIK_POSTGRESQL__PORT: ${AUTHENTIK_POSTGRESQL__PORT}
+        AUTHENTIK_POSTGRESQL__USER: app
+        AUTHENTIK_POSTGRESQL__NAME: app
+        AUTHENTIK_POSTGRESQL__PASSWORD: ${AUTHENTIK_POSTGRESQL__PASSWORD}
+        AUTHENTIK_POSTGRESQL__SSLMODE: disable
+        AUTHENTIK_DISABLE_UPDATE_CHECK: "true"
+        AUTHENTIK_ERROR_REPORTING__ENABLED: "false"
+      healthcheck:
+        # First start runs ~230 migrations (several minutes on a volume-backed database); the worker waits for them.
+        test: ["CMD", "ak", "healthcheck"]
+        start_period: 600s
+      deploy:
+        resources:
+          limits: {cpus: "1", memory: 1G}
+  volumes:
+    authentik-media: {}
+    authentik-templates: {}

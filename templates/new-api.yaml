@@ -1,0 +1,42 @@
+id: new-api
+name: New API
+icon: new-api
+website: https://github.com/QuantumNous/new-api
+description:
+  en: Unified AI gateway and asset management console with OpenAI-compatible APIs, channels, tokens, quotas and billing. Everything (accounts, channels, logs) is kept in New API's own SQLite database on a volume. Open the public URL and complete the setup page first; the root administrator is created there. Not for several replicas, and there is no Redis or external database on this template.
+  zh: 统一的 AI 网关与资产管理平台，提供兼容 OpenAI 的接口、渠道、令牌、额度和计费。账号、渠道和日志都保存在数据卷上 New API 自带的 SQLite 数据库里。首次打开公网地址会进入初始化页面，在那里创建 root 管理员。不适合多副本运行，本模板不含 Redis 和外部数据库。
+rollouts:
+  new-api:
+    # SQLite file with a single writer: never run two copies at once.
+    strategy: recreate
+    health_path: /api/status
+variables:
+  - key: NEW_API_PUBLIC_URL
+    required: true
+    description:
+      en: Public HTTPS origin of this service (the domain Berth assigns or yours), for example https://new-api.example.com, with no path. Login cookies are marked Secure and refresh requests are only accepted from this origin.
+      zh: 本服务的公网 HTTPS 源地址（Berth 分配的域名或自定义域名），形如 https://new-api.example.com，不带路径。登录 Cookie 会标记为 Secure，刷新令牌请求只接受来自该地址的请求。
+  - key: SESSION_SECRET
+    generate: secret
+    description:
+      en: Signs login tokens. Keep it fixed, otherwise every restart signs everyone out.
+      zh: 登录令牌签名密钥。请保持不变，否则每次重启都会让所有人掉线。
+compose: |
+  services:
+    new-api:
+      # New API v1.0.0-rc.52, the release GitHub marks as latest and the Docker Hub "latest" tag.
+      image: calciumion/new-api@sha256:3015ce453f9a0cc1b4f332e145b5006a813f0b9a03e7c7573fde9a6ae528f015
+      ports: ["3000"]
+      environment:
+        SESSION_SECRET: ${SESSION_SECRET}
+        SESSION_COOKIE_SECURE: "true"
+        SESSION_COOKIE_TRUSTED_URL: ${NEW_API_PUBLIC_URL}
+        ERROR_LOG_ENABLED: "true"
+      volumes:
+        # Working directory: the SQLite file (default one-api.db) and ./logs live here.
+        - new-api-data:/data
+      deploy:
+        resources:
+          limits: {cpus: "1", memory: 512M}
+  volumes:
+    new-api-data: {}

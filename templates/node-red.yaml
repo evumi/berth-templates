@@ -1,0 +1,53 @@
+id: node-red
+name: Node-RED
+icon: node-red
+website: https://nodered.org
+description:
+  en: Flow-based programming editor for wiring APIs, devices and services together. Flows, credentials and installed nodes live on a volume. The editor can run arbitrary code, so it is protected from the first start by a login; you must supply the bcrypt hash of the admin password (see ADMIN_PASSWORD_HASH), because Berth cannot compute one. Nodes installed from the palette are kept on the volume.
+  zh: 基于流程的可视化编程工具，用来连接 API、设备和各种服务。流程、凭据和已安装的节点都保存在数据卷中。编辑器能够执行任意代码，所以模板从第一次启动起就要求登录；管理员密码需要你自己提供 bcrypt 哈希（见 ADMIN_PASSWORD_HASH），因为 Berth 无法代为计算。从节点库安装的节点保存在数据卷中。
+rollouts:
+  node-red:
+    # Flows, credentials and the palette live on one volume: never run two versions at once.
+    strategy: recreate
+    # /auth/login is served without credentials; the editor root is too, but it is a large page.
+    health_path: /auth/login
+variables:
+  - key: ADMIN_USERNAME
+    default: "admin"
+    description:
+      en: Editor login name. Letters and digits only.
+      zh: 编辑器登录名，只能用字母和数字。
+  - key: ADMIN_PASSWORD_HASH
+    required: true
+    description:
+      en: "bcrypt hash of the editor password, required so the editor is never open. Make one with `docker run --rm -it nodered/node-red node-red admin hash-pw`, or `htpasswd -bnBC 8 \"\" 'your-password' | tr -d ':\\n' | sed 's/^$2y/$2a/'`. It starts with $2a$ or $2b$."
+      zh: "编辑器密码的 bcrypt 哈希，必须填写，保证编辑器不会无防护暴露。生成方法：`docker run --rm -it nodered/node-red node-red admin hash-pw`，或 `htpasswd -bnBC 8 \"\" '你的密码' | tr -d ':\\n' | sed 's/^$2y/$2a/'`。以 $2a$ 或 $2b$ 开头。"
+  - key: CREDENTIAL_SECRET
+    generate: secret
+    description:
+      en: Encrypts the credentials stored in flows. Must stay fixed, otherwise saved credentials can no longer be decrypted.
+      zh: 加密流程中保存的凭据。必须固定，否则已保存的凭据将无法解密。
+compose: |
+  services:
+    node-red:
+      # Node-RED v5.0.10 (Node.js 24), official image; pinned by manifest digest.
+      image: nodered/node-red@sha256:3622786c15b6f57f61bf1d0ece59d06a18b742c5c8955f588d189b6bee8dc97d
+      # The entrypoint is fixed and has no shell hook, so settings are passed as -D overrides
+      # (the official way to override settings.js; values are parsed as JSON).
+      command:
+        - -D
+        - credentialSecret=${CREDENTIAL_SECRET}
+        - -D
+        - 'adminAuth={"type":"credentials","users":[{"username":"${ADMIN_USERNAME}","password":"${ADMIN_PASSWORD_HASH}","permissions":"*"}]}'
+      ports: ["1880"]
+      environment:
+        NODE_RED_ENABLE_PROJECTS: "false"
+        NODE_RED_DISABLE_TELEMETRY: "true"
+      # /data exists in the image owned by the node-red user, so the volume inherits it.
+      volumes:
+        - node-red-data:/data
+      deploy:
+        resources:
+          limits: {cpus: "1", memory: 512M}
+  volumes:
+    node-red-data: {}

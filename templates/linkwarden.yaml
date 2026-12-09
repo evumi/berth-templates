@@ -1,0 +1,72 @@
+id: linkwarden
+name: Linkwarden
+icon: linkwarden
+website: https://linkwarden.app
+description:
+  en: Bookmark manager that saves each link with a screenshot, PDF and readable copy so pages survive link rot. Bookmarks live in a Berth-managed PostgreSQL database and archived files on a volume. Search uses the database (Meilisearch is not included). Registration is open at first, and the first account to sign up becomes the administrator; sign up right after deploying, then set the registration variable to true to close it.
+  zh: 书签管理器，为每个链接保存截图、PDF 和可读版本，防止网页失效。书签保存在 Berth 托管的 PostgreSQL 中，归档文件保存在数据卷上。搜索使用数据库（不包含 Meilisearch）。初始开放注册，第一个注册的账号即管理员；部署后请立即注册，然后把注册开关变量设为 true 以关闭注册。
+databases:
+  - name: linkwarden-postgres
+    kind: postgres
+    env_prefix: PG
+    # Prisma migrations take advisory locks, which a transaction pool breaks.
+    pool_mode: session
+    link_to: [linkwarden]
+rollouts:
+  linkwarden:
+    # Archived files sit on one volume and start-up runs migrations: never run two copies.
+    strategy: recreate
+variables:
+  - key: NEXTAUTH_SECRET
+    generate: secret
+    description:
+      en: Signs login sessions. It must stay fixed; changing it signs everyone out.
+      zh: 用于签名登录会话，必须保持固定，更换后所有人需重新登录。
+  - key: PUBLIC_URL
+    default: ""
+    description:
+      en: Public address without a path, e.g. https://links.example.com. Leave empty to use the address Berth assigns.
+      zh: 公网地址，不含路径，例如 https://links.example.com。留空则使用 Berth 分配的地址。
+  - key: NEXT_PUBLIC_DISABLE_REGISTRATION
+    default: "false"
+    description:
+      en: Set to true to stop new sign-ups once your account exists.
+      zh: 设为 true 可在你的账号创建后关闭新用户注册。
+compose: |
+  services:
+    linkwarden:
+      # Linkwarden v2.17.0 (latest stable release, 2026-11-10), official GHCR image.
+      image: ghcr.io/linkwarden/linkwarden@sha256:7c11fde57d1a0c819b6de0079966eba3a33584d718464af7dacde22bd470ae46
+      # Upstream's own command, preceded by a wait for the database (its host does not resolve until it has
+      # started, and the migration step exits on the first failure) and by NEXTAUTH_URL from the public address.
+      command:
+        - sh
+        - -c
+        - |
+          until node -e "require('net').connect(+process.env.PG_PORT,process.env.PG_HOST).on('connect',()=>process.exit(0)).on('error',()=>process.exit(1))"; do sleep 2; done
+          export NEXTAUTH_URL="$${PUBLIC_URL:-$$BERTH_PUBLIC_URL}/api/v1/auth"
+          export PATH=/data/node_modules/.bin:$$PATH
+          prisma migrate deploy --schema=/data/packages/prisma/schema.prisma &&
+          exec concurrently -k -n web,worker "cd /data/apps/web && exec next start" "cd /data/apps/worker && exec tsx worker.ts"
+      ports: ["3000"]
+      environment:
+        PG_HOST: ${PG_HOST}
+        PG_PORT: ${PG_PORT}
+        PG_PASSWORD: ${PG_PASSWORD}
+        DATABASE_URL: ${PG_URL}
+        NEXTAUTH_SECRET: ${NEXTAUTH_SECRET}
+        PUBLIC_URL: ${PUBLIC_URL}
+        NEXT_PUBLIC_DISABLE_REGISTRATION: ${NEXT_PUBLIC_DISABLE_REGISTRATION}
+        # User id 1, the first account to register, is the server administrator.
+        NEXT_PUBLIC_ADMIN: "1"
+      volumes:
+        - linkwarden-data:/data/data
+      healthcheck:
+        test: ["CMD", "curl", "-f", "http://localhost:3000/"]
+        # First boot applies the whole schema.
+        start_period: 300s
+      deploy:
+        resources:
+          limits: {cpus: "2", memory: 2G}
+  volumes:
+    linkwarden-data: {}

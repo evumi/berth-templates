@@ -1,0 +1,96 @@
+id: wallabag
+name: wallabag
+icon: wallabag
+website: https://wallabag.org
+description:
+  en: Read-it-later service that saves the readable content of web pages. Entries and accounts live in a Berth-managed PostgreSQL database and downloaded images on a volume. The administrator account is created on first start from the WALLABAG_ADMIN_USERNAME, WALLABAG_ADMIN_EMAIL and generated WALLABAG_ADMIN_PASSWORD variables (reveal the password in Berth); there is no default login. Registration is off, and outgoing mail is not configured, so password reset by e-mail does not work. Create API clients for apps and browser extensions under Developer.
+  zh: 稍后阅读服务，保存网页的可读正文。条目和账号保存在 Berth 托管的 PostgreSQL 中，下载的图片保存在数据卷上。管理员账号在首次启动时按 WALLABAG_ADMIN_USERNAME、WALLABAG_ADMIN_EMAIL 和自动生成的 WALLABAG_ADMIN_PASSWORD 变量创建（密码可在 Berth 中查看），没有默认账号。注册功能已关闭，未配置发信，所以无法通过邮件重置密码。应用和浏览器扩展所需的 API 客户端在“开发者”页面创建。
+databases:
+  - name: wallabag-postgres
+    kind: postgres
+    env_prefix: SYMFONY__ENV__DATABASE
+    # Doctrine migrations take advisory locks, which transaction pooling breaks.
+    pool_mode: session
+    link_to: [wallabag]
+rollouts:
+  wallabag:
+    # The start-up script creates the schema on first start and the images volume has a single writer.
+    strategy: recreate
+    # Unauthenticated and does not touch the database much.
+    health_path: /api/info
+variables:
+  - key: WALLABAG_ADMIN_USERNAME
+    default: "admin"
+    description:
+      en: User name of the administrator created on first start.
+      zh: 首次启动时创建的管理员用户名。
+  - key: WALLABAG_ADMIN_EMAIL
+    default: "admin@wallabag.local"
+    description:
+      en: E-mail address of the administrator account (change it later in the configuration page if you need a real one).
+      zh: 管理员账号的邮箱地址（需要真实邮箱时可之后在配置页面中修改）。
+  - key: WALLABAG_ADMIN_PASSWORD
+    generate: password
+    description:
+      en: Password of the administrator. Used on first start only; changing it here later does not change the existing account.
+      zh: 管理员密码。仅在首次启动时使用，之后在此处修改不会改变已有账号的密码。
+  - key: SYMFONY__ENV__SECRET
+    generate: secret
+    description:
+      en: Application secret that signs sessions and tokens. Keep it stable.
+      zh: 用于签名会话和令牌的应用密钥，请保持不变。
+  - key: SYMFONY__ENV__DOMAIN_NAME
+    default: ""
+    description:
+      en: Public URL of wallabag, e.g. https://read.example.com. Leave empty to use the public URL assigned by Berth; set it when you add a custom domain.
+      zh: wallabag 的公开地址，例如 https://read.example.com。留空时自动使用 Berth 分配的公网地址；绑定自定义域名后请填写。
+compose: |
+  services:
+    wallabag:
+      # wallabag 2.6.19, official image; pinned by manifest digest.
+      image: wallabag/wallabag@sha256:957dd984804462367132482c37d7bd1512cabe8a9503ec22e06efddc2872942b
+      # The image's entrypoint can only create a database with a PostgreSQL superuser, which a
+      # managed database does not give out (one role, one existing database). So the first
+      # start runs upstream's own wallabag:install against that database, with the answers fed
+      # in: no reset, create the administrator from the variables. The entrypoint then runs
+      # as usual (no POSTGRES_PASSWORD, so it leaves the database alone).
+      command:
+        - /bin/sh
+        - -c
+        - |
+          set -e
+          cd /var/www/wallabag
+          export SYMFONY__ENV__DOMAIN_NAME="$${SYMFONY__ENV__DOMAIN_NAME:-$$BERTH_PUBLIC_URL}"
+          chown nobody: data web/assets/images
+          envsubst < /etc/wallabag/parameters.template.yml > app/config/parameters.yml
+          until nc -z "$$SYMFONY__ENV__DATABASE_HOST" "$$SYMFONY__ENV__DATABASE_PORT" < /dev/null > /dev/null 2>&1; do echo "Waiting for database ..."; sleep 2; done
+          if ! su -s /bin/sh nobody -c 'php bin/console dbal:run-sql --env=prod "SELECT 1 FROM wallabag_user LIMIT 1"' > /dev/null 2>&1; then
+            printf 'n\ny\n%s\n%s\n%s\n' "$$WALLABAG_ADMIN_USERNAME" "$$WALLABAG_ADMIN_PASSWORD" "$$WALLABAG_ADMIN_EMAIL" | su -s /bin/sh nobody -c 'php bin/console wallabag:install --env=prod'
+          fi
+          exec /entrypoint.sh wallabag
+      ports: ["80"]
+      environment:
+        SYMFONY__ENV__DATABASE_DRIVER: pdo_pgsql
+        SYMFONY__ENV__DATABASE_HOST: ${SYMFONY__ENV__DATABASE_HOST}
+        SYMFONY__ENV__DATABASE_PORT: ${SYMFONY__ENV__DATABASE_PORT}
+        SYMFONY__ENV__DATABASE_NAME: ${SYMFONY__ENV__DATABASE_NAME}
+        SYMFONY__ENV__DATABASE_USER: ${SYMFONY__ENV__DATABASE_USER}
+        SYMFONY__ENV__DATABASE_PASSWORD: ${SYMFONY__ENV__DATABASE_PASSWORD}
+        SYMFONY__ENV__SECRET: ${SYMFONY__ENV__SECRET}
+        SYMFONY__ENV__DOMAIN_NAME: ${SYMFONY__ENV__DOMAIN_NAME}
+        SYMFONY__ENV__FOSUSER_REGISTRATION: "false"
+        WALLABAG_ADMIN_USERNAME: ${WALLABAG_ADMIN_USERNAME}
+        WALLABAG_ADMIN_EMAIL: ${WALLABAG_ADMIN_EMAIL}
+        WALLABAG_ADMIN_PASSWORD: ${WALLABAG_ADMIN_PASSWORD}
+      volumes:
+        - wallabag-data:/var/www/wallabag/data
+        - wallabag-images:/var/www/wallabag/web/assets/images
+      healthcheck:
+        start_period: 300s
+        test: ["CMD", "curl", "-f", "http://localhost/api/info"]
+      deploy:
+        resources:
+          limits: {cpus: "1", memory: 512M}
+  volumes:
+    wallabag-data: {}
+    wallabag-images: {}

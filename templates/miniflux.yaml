@@ -1,0 +1,64 @@
+id: miniflux
+name: Miniflux
+icon: miniflux
+website: https://miniflux.app
+description:
+  en: Minimalist, fast self-hosted RSS and Atom feed reader with a REST API and Fever / Google Reader compatible clients. Feeds and articles live in a Berth-managed PostgreSQL database. The administrator account is created on first start; the generated password is on the Variables page. Sign in, then add your first feed.
+  zh: 极简、快速的自托管 RSS / Atom 订阅阅读器，提供 REST API，并兼容 Fever / Google Reader 客户端。订阅和文章保存在 Berth 托管的 PostgreSQL 数据库中。管理员账号在首次启动时自动创建，生成的密码可在变量页查看。登录后添加你的第一个订阅源即可。
+databases:
+  - name: miniflux-postgres
+    kind: postgres
+    env_prefix: PG
+    # Miniflux uses prepared statements, which transaction pooling breaks.
+    pool_mode: session
+    link_to: [miniflux]
+rollouts:
+  miniflux:
+    # Schema migrations run at start-up: keep one copy at a time.
+    strategy: recreate
+    health_path: /healthcheck
+variables:
+  - key: ADMIN_USERNAME
+    default: "admin"
+    description:
+      en: Username of the first administrator. Only used when the database has no users yet.
+      zh: 首个管理员的用户名。仅在数据库中还没有用户时使用。
+  - key: ADMIN_PASSWORD
+    generate: password
+    description:
+      en: Password of the first administrator. Only used on the first start; change it later in Miniflux settings.
+      zh: 首个管理员的密码。仅在首次启动时使用，之后请在 Miniflux 设置中修改。
+  - key: BASE_URL
+    default: ""
+    description:
+      en: Public URL used in generated links, e.g. https://rss.example.com. Leave empty to use the public URL assigned by Berth.
+      zh: 生成链接时使用的公开地址，例如 https://rss.example.com。留空则使用 Berth 分配的公网地址。
+compose: |
+  services:
+    miniflux:
+      # Miniflux 2.3.6, official Docker Hub image (Alpine, not the distroless one, so a shell
+      # is available); pinned by manifest digest.
+      image: miniflux/miniflux@sha256:80e9be0525e4aa9f73af94eeead7aa95bbbde719539ca0622ff9c344c6c7e4bf
+      # Miniflux exits on its first failed database connection, and the managed database's
+      # hostname does not resolve until the database is up, so wait for it here.
+      command:
+        - /bin/sh
+        - -c
+        - 'until nc -z "$$PG_HOST" "$$PG_PORT"; do sleep 2; done; export BASE_URL="$${BASE_URL:-$$BERTH_PUBLIC_URL}"; exec /usr/bin/miniflux'
+      ports: ["8080"]
+      environment:
+        PG_HOST: ${PG_HOST}
+        PG_PORT: ${PG_PORT}
+        PG_PASSWORD: ${PG_PASSWORD}
+        DATABASE_URL: ${PG_URL}
+        RUN_MIGRATIONS: "1"
+        CREATE_ADMIN: "1"
+        ADMIN_USERNAME: ${ADMIN_USERNAME}
+        ADMIN_PASSWORD: ${ADMIN_PASSWORD}
+        BASE_URL: ${BASE_URL}
+      healthcheck:
+        test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost:8080/healthcheck"]
+        start_period: 300s
+      deploy:
+        resources:
+          limits: {cpus: "0.5", memory: 256M}

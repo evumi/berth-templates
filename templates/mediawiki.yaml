@@ -1,0 +1,108 @@
+id: mediawiki
+name: MediaWiki
+icon: mediawiki
+website: https://www.mediawiki.org
+description:
+  en: MediaWiki, the wiki engine behind Wikipedia (1.47). Pages and users live in a Berth-managed MySQL database; uploaded files are on a volume together with the generated LocalSettings.php (which holds the site secret keys). On the first start the wiki is installed automatically with the wiki name and administrator account from the variables below; sign in with that account, the password is shown in the variable list. Those three values are used only once, so later changes to them do not affect an existing wiki (change the password inside the wiki). Uploads are enabled. Outgoing mail is not configured; extensions and skins cannot be added from a volume. If the very first start is interrupted while the installer runs, later starts fail with "tables already installed"; in that case delete the project and install again.
+  zh: MediaWiki，维基百科所用的维基引擎（1.47）。页面和用户保存在 Berth 托管的 MySQL 中；上传的文件和自动生成的 LocalSettings.php（含站点密钥）保存在数据卷上。首次启动时会按下方变量中的维基名称和管理员账号自动完成安装，用该账号登录即可，密码可在变量列表中查看。这三项只在安装时使用一次，之后修改变量不会影响已有的维基（请在维基内修改密码）。已启用文件上传。未配置发信功能；不支持通过数据卷添加扩展和皮肤。如果首次启动在安装过程中被中断，之后的启动会报“tables already installed”，此时请删除项目后重新安装。
+databases:
+  - name: mediawiki-mysql
+    kind: mysql
+    # The wrapper reads the split fields and hands them to the installer and to LocalSettings.php.
+    env_prefix: MEDIAWIKI_DB
+    link_to: [mediawiki]
+rollouts:
+  mediawiki:
+    # LocalSettings.php and uploads are volumes with a single writer, and start-up runs update.php.
+    strategy: recreate
+    health_path: /api.php?action=query&meta=siteinfo&format=json
+variables:
+  - key: MEDIAWIKI_PUBLIC_URL
+    default: ""
+    description:
+      en: Public HTTPS address of this wiki without a path, e.g. https://wiki.example.com. Leave empty to use the address Berth assigns. Read on every start.
+      zh: 本维基的公网 HTTPS 地址，不带路径，例如 https://wiki.example.com。留空则使用 Berth 分配的地址。每次启动都会读取。
+  - key: MEDIAWIKI_NAME
+    default: "My Wiki"
+    description:
+      en: Name of the wiki. Used only when the wiki is installed on first start.
+      zh: 维基名称，仅在首次启动安装时使用。
+  - key: MEDIAWIKI_ADMIN_USER
+    default: "Admin"
+    description:
+      en: User name of the first administrator. Used only when the wiki is installed on first start.
+      zh: 第一个管理员的用户名，仅在首次启动安装时使用。
+  - key: MEDIAWIKI_ADMIN_PASSWORD
+    generate: password
+    description:
+      en: Password of the first administrator. Used only when the wiki is installed on first start.
+      zh: 第一个管理员的密码，仅在首次启动安装时使用。
+compose: |
+  services:
+    mediawiki:
+      # MediaWiki 1.47.0, official image (Apache, PHP 8.3); pinned by manifest digest.
+      image: mediawiki@sha256:88b61b3a523c170d60fd8770c632da393bf00d959c9fc4fb52ebf53bd8aaa115
+      # The image has no installer step and expects LocalSettings.php in the web root. Berth cannot
+      # mount a file, so: wait until the managed database accepts the login, run the CLI installer
+      # once with --confpath on the volume, and on every start write a small LocalSettings.php into
+      # the (non-persistent) web root that loads the generated one and then overrides what may change
+      # (public URL, database address and password). update.php runs on every start so that an image
+      # update migrates the schema.
+      command:
+        - /bin/bash
+        - -c
+        - |-
+          until php -r 'exit(@mysqli_connect(getenv("MEDIAWIKI_DB_HOST"), getenv("MEDIAWIKI_DB_USER"), getenv("MEDIAWIKI_DB_PASSWORD"), getenv("MEDIAWIKI_DB_NAME"), (int)getenv("MEDIAWIKI_DB_PORT")) ? 0 : 1);' 2>/dev/null; do sleep 2; done
+          U="$${MEDIAWIKI_PUBLIC_URL:-$$BERTH_PUBLIC_URL}"
+          export MW_SERVER="$${U%/}"
+          # PHP's defaults are 2 MB uploads and 8 MB posts; the file is rewritten on every start.
+          printf 'upload_max_filesize=128M\npost_max_size=130M\nmemory_limit=256M\nmax_execution_time=120\n' > /usr/local/etc/php/conf.d/berth-uploads.ini
+          chown www-data:www-data /mw-config
+          if [ ! -f /mw-config/LocalSettings.php ]; then
+            install -m 600 -o www-data -g www-data /dev/null /tmp/mw-admin-pass
+            install -m 600 -o www-data -g www-data /dev/null /tmp/mw-db-pass
+            printf '%s' "$$MEDIAWIKI_ADMIN_PASSWORD" > /tmp/mw-admin-pass
+            printf '%s' "$$MEDIAWIKI_DB_PASSWORD" > /tmp/mw-db-pass
+            runuser -u www-data -- php maintenance/run.php install --dbtype mysql --dbserver "$$MEDIAWIKI_DB_HOST:$$MEDIAWIKI_DB_PORT" --dbname "$$MEDIAWIKI_DB_NAME" --dbuser "$$MEDIAWIKI_DB_USER" --dbpassfile /tmp/mw-db-pass --passfile /tmp/mw-admin-pass --server "$$MW_SERVER" --scriptpath "" --lang en --confpath /mw-config "$$MEDIAWIKI_NAME" "$$MEDIAWIKI_ADMIN_USER" || exit 1
+            rm -f /tmp/mw-admin-pass /tmp/mw-db-pass
+          fi
+          cat > /var/www/html/LocalSettings.php <<'PHP'
+          <?php
+          require '/mw-config/LocalSettings.php';
+          $$wgServer = getenv( 'MW_SERVER' );
+          $$wgDBserver = getenv( 'MEDIAWIKI_DB_HOST' ) . ':' . getenv( 'MEDIAWIKI_DB_PORT' );
+          $$wgDBname = getenv( 'MEDIAWIKI_DB_NAME' );
+          $$wgDBuser = getenv( 'MEDIAWIKI_DB_USER' );
+          $$wgDBpassword = getenv( 'MEDIAWIKI_DB_PASSWORD' );
+          $$wgEnableUploads = true;
+          // Berth's ingress terminates TLS and appends the client address to X-Forwarded-For.
+          $$wgCdnServersNoPurge = [ '10.0.0.0/8' ];
+          if ( ( $$_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '' ) === 'https' ) {
+              $$_SERVER['HTTPS'] = 'on';
+          }
+          PHP
+          runuser -u www-data -- php maintenance/run.php update --quick || exit 1
+          exec docker-php-entrypoint apache2-foreground
+      ports: ["80"]
+      environment:
+        MEDIAWIKI_PUBLIC_URL: ${MEDIAWIKI_PUBLIC_URL}
+        MEDIAWIKI_NAME: ${MEDIAWIKI_NAME}
+        MEDIAWIKI_ADMIN_USER: ${MEDIAWIKI_ADMIN_USER}
+        MEDIAWIKI_ADMIN_PASSWORD: ${MEDIAWIKI_ADMIN_PASSWORD}
+        MEDIAWIKI_DB_HOST: ${MEDIAWIKI_DB_HOST}
+        MEDIAWIKI_DB_PORT: ${MEDIAWIKI_DB_PORT}
+        MEDIAWIKI_DB_USER: ${MEDIAWIKI_DB_USER}
+        MEDIAWIKI_DB_PASSWORD: ${MEDIAWIKI_DB_PASSWORD}
+        MEDIAWIKI_DB_NAME: ${MEDIAWIKI_DB_NAME}
+      volumes:
+        - mediawiki-config:/mw-config
+        - mediawiki-images:/var/www/html/images
+      healthcheck:
+        # First start installs the whole schema.
+        start_period: 300s
+      deploy:
+        resources:
+          limits: {cpus: "1", memory: 768M}
+  volumes:
+    mediawiki-config: {}
+    mediawiki-images: {}

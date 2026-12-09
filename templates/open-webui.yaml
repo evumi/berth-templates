@@ -1,0 +1,53 @@
+id: open-webui
+name: Open WebUI
+icon: open-webui
+website: https://github.com/open-webui/open-webui
+description:
+  en: Self-hosted chat interface for OpenAI-compatible APIs. Accounts, chats and settings live in SQLite on a volume. Ollama is not bundled (Berth nodes have no GPU), so point it at an OpenAI-compatible endpoint with the variables below or in Admin Settings. The first account to sign up becomes the administrator. The image is large, so the first start takes a few minutes.
+  zh: 自托管的聊天界面，对接 OpenAI 兼容的 API。账号、对话和设置保存在数据卷的 SQLite 中。不内置 Ollama（Berth 节点没有 GPU），请用下面的变量或在管理员设置里填写 OpenAI 兼容的接口地址。第一个注册的账号自动成为管理员。镜像较大，首次启动需要几分钟。
+rollouts:
+  open-webui:
+    # SQLite on one volume: never run two versions at once.
+    strategy: recreate
+    health_path: /health
+variables:
+  - key: WEBUI_SECRET_KEY
+    generate: secret
+    description:
+      en: Signs login sessions and encrypts stored credentials. Must stay fixed, otherwise every restart signs everyone out.
+      zh: 登录会话签名与凭据加密密钥。必须固定，否则每次重启都会让所有人掉线。
+  - key: OPENAI_API_BASE_URL
+    default: ""
+    description:
+      en: Optional. Base URL of an OpenAI-compatible API, e.g. https://api.openai.com/v1. Can also be set later in Admin Settings, Connections.
+      zh: 可选。OpenAI 兼容 API 的基础地址，例如 https://api.openai.com/v1。也可稍后在管理员设置的“外部连接”中填写。
+  - key: OPENAI_API_KEY
+    default: ""
+    description:
+      en: Optional. API key for the endpoint above.
+      zh: 可选。上面接口地址对应的 API 密钥。
+compose: |
+  services:
+    open-webui:
+      # Open WebUI v0.14.0, official GHCR image; pinned by manifest digest.
+      image: ghcr.io/open-webui/open-webui@sha256:91698f9fdb11b70a07db780f95a1d4dd06ffdfa36a0830424bb0ff4312e12c10
+      ports: ["8080"]
+      environment:
+        WEBUI_SECRET_KEY: ${WEBUI_SECRET_KEY}
+        OPENAI_API_BASE_URL: ${OPENAI_API_BASE_URL}
+        OPENAI_API_KEY: ${OPENAI_API_KEY}
+        # No Ollama in the project; skip probing it.
+        ENABLE_OLLAMA_API: "false"
+        SCARF_NO_ANALYTICS: "true"
+        DO_NOT_TRACK: "true"
+      volumes:
+        - open-webui-data:/app/backend/data
+      healthcheck:
+        test: ["CMD", "curl", "-f", "http://localhost:8080/health"]
+        # First boot unpacks and initialises a large Python app.
+        start_period: 300s
+      deploy:
+        resources:
+          limits: {cpus: "1", memory: 2G}
+  volumes:
+    open-webui-data: {}

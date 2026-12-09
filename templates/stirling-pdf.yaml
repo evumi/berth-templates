@@ -1,0 +1,55 @@
+id: stirling-pdf
+name: Stirling PDF
+icon: stirling-pdf
+website: https://github.com/Stirling-Tools/Stirling-PDF
+description:
+  en: Web toolkit for PDFs - merge, split, rotate, compress, convert images, sign, redact and more. The standard image includes OCR and Office conversion; sign-in is required. Sign in with the administrator username and password from the variables; settings, user accounts and its small database live on a volume, uploaded files are processed in memory or temporary storage and are not kept.
+  zh: PDF 网页工具箱，支持合并、拆分、旋转、压缩、图片转换、签名、涂黑等。使用标准镜像（含 OCR 和 Office 转换），并强制登录。用变量里的管理员用户名和密码登录；设置、账号和小型数据库保存在数据卷中，上传的文件仅在内存或临时目录中处理，不会保留。
+rollouts:
+  stirling-pdf:
+    # Settings and the account database sit on one volume with a single writer.
+    strategy: recreate
+    health_path: /api/v1/info/status
+variables:
+  - key: ADMIN_USERNAME
+    default: "admin"
+    description:
+      en: Username of the first administrator, created on first start only.
+      zh: 首个管理员的用户名，仅在首次启动时创建。
+  - key: ADMIN_PASSWORD
+    generate: password
+    description:
+      en: Password of the first administrator, used on first start only. Changing it later in Berth does not change an existing account; use the account menu in the app.
+      zh: 首个管理员的密码，仅首次启动时使用。之后在 Berth 中修改不会改变已有账号，请在应用内的账号菜单中修改。
+compose: |
+  services:
+    stirling-pdf:
+      # Stirling-PDF 3.5.0, standard image (1 GB: LibreOffice, OCR, qpdf, Ghostscript), pinned by
+      # manifest digest. The ultra-lite variant was tried and has no login support at all
+      # (activeSecurity=false, no /api/v1/auth), which is unsafe on a public URL.
+      image: stirlingtools/stirling-pdf@sha256:f5a38801f2dd551c26d0089ee3ea48d86a565e3adb414cb31e974bc9562cb48a
+      ports: ["8080"]
+      environment:
+        SECURITY_ENABLELOGIN: "true"
+        SECURITY_INITIALLOGIN_USERNAME: ${ADMIN_USERNAME}
+        SECURITY_INITIALLOGIN_PASSWORD: ${ADMIN_PASSWORD}
+        DISABLE_ADDITIONAL_FEATURES: "false"
+        DOCKER_ENABLE_SECURITY: "true"
+        SYSTEM_ENABLEANALYTICS: "false"
+        LANGS: en_GB
+      volumes:
+        - stirling-configs:/configs
+        - stirling-custom:/customFiles
+      healthcheck:
+        test: ["CMD-SHELL", "curl -fsS -o /dev/null http://localhost:8080/api/v1/info/status || exit 1"]
+        interval: 5s
+        timeout: 5s
+        retries: 3
+        # Java start plus first-run setup takes 1-2 minutes under gVisor.
+        start_period: 300s
+      deploy:
+        resources:
+          limits: {cpus: "1", memory: 1536M}
+  volumes:
+    stirling-configs: {}
+    stirling-custom: {}

@@ -1,0 +1,43 @@
+id: pocket-id
+name: Pocket ID
+icon: pocket-id
+website: https://pocket-id.org
+description:
+  en: Passkey-only OpenID Connect provider with no passwords. Users and the signing keys live in SQLite on a volume. Open <public URL>/setup first to create the administrator and register its passkey; passkeys are bound to the address, so keep the same public URL afterwards.
+  zh: 仅支持通行密钥（passkey）、无需密码的 OpenID Connect 身份提供方。用户和签名密钥存放在卷上的 SQLite 中。首次请打开 <公网地址>/setup 创建管理员并注册其通行密钥；通行密钥与访问地址绑定，之后请勿更改公网地址。
+rollouts:
+  pocket-id:
+    # SQLite on a volume has a single writer: never run two copies.
+    strategy: recreate
+    health_path: /healthz
+variables:
+  - key: APP_URL
+    default: ""
+    description:
+      en: Public HTTPS address (e.g. https://id.example.com). Leave empty to use the address Berth assigns. Passkeys and OIDC issuers are bound to it, so set it before the first sign-in and do not change it later.
+      zh: 公网 HTTPS 地址（例如 https://id.example.com）。留空则使用 Berth 分配的地址。通行密钥和 OIDC issuer 都与它绑定，请在首次登录前设定，之后不要更改。
+  - key: ENCRYPTION_KEY
+    generate: secret
+    description:
+      en: Encrypts the token signing keys stored in the database. It stays the same across restarts; losing it makes the stored keys unreadable.
+      zh: 用于加密数据库中保存的令牌签名密钥，重启后保持不变；丢失后已保存的密钥将无法读取。
+compose: |
+  services:
+    pocket-id:
+      # Pocket ID v2.19.3, official image; pinned by manifest digest.
+      image: ghcr.io/pocket-id/pocket-id@sha256:189e03bb73bb86d7108fe81cbe2237c408cff2176b14cd7a39cc12a2ee8b2762
+      # An empty APP_URL would override the default, so fall back to Berth's public URL here.
+      command: ["/bin/sh", "-c", 'export APP_URL="$${APP_URL:-$$BERTH_PUBLIC_URL}"; exec /app/pocket-id']
+      ports: ["1411"]
+      environment:
+        APP_URL: ${APP_URL}
+        ENCRYPTION_KEY: ${ENCRYPTION_KEY}
+        TRUST_PROXY: "true"
+        ANALYTICS_DISABLED: "true"
+      volumes:
+        - pocket-id-data:/app/data
+      deploy:
+        resources:
+          limits: {cpus: "1", memory: 256M}
+  volumes:
+    pocket-id-data: {}

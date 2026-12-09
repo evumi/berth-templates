@@ -1,0 +1,26 @@
+id: privatebin
+name: PrivateBin
+icon: privatebin
+website: https://privatebin.info
+description:
+  en: PrivateBin, a zero-knowledge pastebin. Pastes are encrypted in the browser, so the server (and you) never see their content; the encrypted pastes live on a volume. There is no account or setup, just open the public address and create a paste. It runs with the default settings (10 MB paste limit, no file uploads, no discussions); the configuration file cannot be edited on Berth. The built-in flood limit of one paste every 10 seconds is counted per address the server sees, which on Berth is shared by visitors coming through the same node.
+  zh: PrivateBin，零知识的在线剪贴板。内容在浏览器里加密，服务器（包括你自己）都看不到明文，加密后的粘贴保存在数据卷上。无需账号和初始化，打开公网地址即可新建粘贴。使用默认设置（单个粘贴上限 10 MB，不开放文件上传，不开放讨论），在 Berth 上无法修改配置文件。内置的“每 10 秒一条”防刷限制按服务器看到的来源地址计算，在 Berth 上，经同一节点访问的用户会共用这个地址。
+rollouts:
+  privatebin:
+    # Pastes are files on a volume with a single writer: never run two copies.
+    strategy: recreate
+    health_path: /
+compose: |
+  services:
+    privatebin:
+      # PrivateBin 2.1.1, official nginx + PHP-FPM image (non-root, uid 65534); pinned by manifest digest.
+      image: privatebin/nginx-fpm-alpine@sha256:432163f3560adcb2179a2d73a4f94c9665fa17d8e2f73ea98e895bd5a459c83d
+      ports: ["8080"]
+      volumes:
+        # Exists in the image and is owned by the app user, so a new volume inherits that owner.
+        - privatebin-data:/srv/data
+      deploy:
+        resources:
+          limits: {cpus: "0.5", memory: 256M}
+  volumes:
+    privatebin-data: {}

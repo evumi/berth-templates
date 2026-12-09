@@ -1,0 +1,51 @@
+id: vikunja
+name: Vikunja
+icon: vikunja
+website: https://vikunja.io
+description:
+  en: To-do and project management with lists, kanban, gantt and table views. Data (SQLite database and attachments) lives on the service's volume. Anyone can register by default and the first account has no special rights; set registration to false after creating your accounts.
+  zh: 待办与项目管理工具，支持列表、看板、甘特图和表格视图。数据（SQLite 数据库和附件）保存在服务的数据卷中。默认任何人都可以注册，请在创建好账号后把注册开关改为 false。
+rollouts:
+  vikunja:
+    strategy: recreate
+    health_path: /api/v1/info
+variables:
+  - key: VIKUNJA_SERVICE_PUBLICURL
+    required: true
+    description:
+      en: Public HTTPS address of this service (the domain Berth assigns or yours). Used in links, e-mails and CORS.
+      zh: 本服务的公网 HTTPS 地址（Berth 分配的域名或自定义域名），用于链接、邮件和跨域设置。
+  - key: VIKUNJA_SERVICE_SECRET
+    generate: secret
+    description:
+      en: Secret that signs login tokens; it stays the same across restarts.
+      zh: 用于签发登录令牌的密钥，重启后保持不变。
+  - key: VIKUNJA_SERVICE_ENABLEREGISTRATION
+    default: "true"
+    description:
+      en: Whether anyone may register (true or false). Set false once your accounts exist.
+      zh: 是否允许任何人注册（true 或 false）。账号建好后建议设为 false。
+compose: |
+  services:
+    vikunja:
+      # Vikunja v2.8.0, official unified image; pinned by manifest digest.
+      image: vikunja/vikunja@sha256:35d937baf3b5d5803bed6b9e11d007448b7b536df9e4346dc35551e1072636c3
+      ports: ["3456"]
+      environment:
+        VIKUNJA_SERVICE_PUBLICURL: ${VIKUNJA_SERVICE_PUBLICURL}
+        VIKUNJA_SERVICE_SECRET: ${VIKUNJA_SERVICE_SECRET}
+        VIKUNJA_SERVICE_ENABLEREGISTRATION: ${VIKUNJA_SERVICE_ENABLEREGISTRATION}
+        VIKUNJA_DATABASE_TYPE: sqlite
+        VIKUNJA_DATABASE_PATH: /tmp/vikunja.db
+        VIKUNJA_FILES_BASEPATH: /tmp/files
+        # Upstream default is 20MB per attachment; Berth's ingress has no tighter limit.
+        VIKUNJA_FILES_MAXSIZE: 100MB
+      # The image is built from scratch and runs as uid 1000; only /tmp is owned by that user,
+      # so the volume goes there (a new volume copies the owner of its mount directory).
+      volumes:
+        - vikunja-data:/tmp
+      deploy:
+        resources:
+          limits: {cpus: "1", memory: 512M}
+  volumes:
+    vikunja-data: {}

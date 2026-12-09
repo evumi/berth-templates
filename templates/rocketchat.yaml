@@ -1,0 +1,74 @@
+id: rocketchat
+name: Rocket.Chat
+icon: rocketchat
+website: https://rocket.chat
+description:
+  en: Team chat with channels, direct messages, threads, file sharing and a REST/real-time API. Messages, users and settings live in the managed MongoDB (replica set rs0); uploaded files are stored in it too (GridFS). Sign in with the administrator email and password shown in the variables (the username is "rcadmin"); the setup wizard is skipped. Uploads are limited to 100 MB by the app (adjustable in the admin settings). The first start takes a few minutes. Outgoing mail needs an SMTP server configured in the admin settings.
+  zh: 团队聊天：频道、私信、讨论串、文件分享，并提供 REST 与实时 API。消息、用户和设置保存在托管 MongoDB（副本集 rs0），上传的文件也存放其中（GridFS）。使用变量中的管理员邮箱和密码登录（用户名为 "rcadmin"），已跳过设置向导。应用内上传上限为 100 MB（可在管理后台调整）。首次启动需要几分钟。发信需要在管理后台配置 SMTP 服务器。
+databases:
+  - name: rocketchat-mongodb
+    kind: mongodb
+    env_prefix: MONGO
+    link_to: [rocketchat]
+rollouts:
+  rocketchat:
+    # Start-up migrations take a database lock: never run two versions at once.
+    strategy: recreate
+    health_path: /api/info
+variables:
+  - key: ADMIN_EMAIL
+    required: true
+    description:
+      en: Email of the first administrator, created on first start.
+      zh: 首次启动时创建的管理员邮箱。
+  - key: ADMIN_PASSWORD
+    generate: password
+    description:
+      en: Password of the administrator (username "rcadmin"). Only used the first time the database is empty; change it in the app afterwards.
+      zh: 管理员（用户名 "rcadmin"）的密码。仅在数据库为空的首次启动时使用，之后请在应用内修改。
+  - key: ROOT_URL
+    default: ""
+    description:
+      en: Public HTTPS address of this service. Leave empty to use the address Berth assigned.
+      zh: 本服务的公网 HTTPS 地址。留空则使用 Berth 分配的地址。
+  - key: MOLECULER_ENCRYPTION_SECRET
+    generate: secret
+    description:
+      en: Encrypts the internal service bus (Moleculer TCP) inside the container. Keep it fixed.
+      zh: 加密容器内部服务总线（Moleculer TCP）通信的密钥。请保持不变。
+compose: |
+  services:
+    rocketchat:
+      # Rocket.Chat 9.1.0, official image; pinned by manifest digest.
+      image: rocketchat/rocket.chat@sha256:213e80ff6a85099564716b849568d0cb6471f0bb96a75d24e739147f535c7512
+      # The app exits when MongoDB is not up yet (its host name does not resolve until it
+      # starts), so wait for the port first.
+      command:
+        - sh
+        - -c
+        - |
+          [ -n "$$ROOT_URL" ] || export ROOT_URL="$$BERTH_PUBLIC_URL"
+          until node -e "require('net').connect(+process.argv[2], process.argv[1]).on('connect', () => process.exit(0)).on('error', () => process.exit(1))" "$$MONGO_HOST" "$$MONGO_PORT"; do sleep 2; done
+          exec node main.js
+      ports: ["3000"]
+      environment:
+        MONGO_HOST: ${MONGO_HOST}
+        MONGO_PORT: ${MONGO_PORT}
+        MONGO_PASSWORD: ${MONGO_PASSWORD}
+        # The managed URL carries no database name (apps would use "test"); name one explicitly.
+        MONGO_USER: ${MONGO_USER}
+        MONGO_URL: mongodb://${MONGO_USER}:${MONGO_PASSWORD}@${MONGO_HOST}:${MONGO_PORT}/rocketchat?authSource=admin&replicaSet=rs0
+        ROOT_URL: ${ROOT_URL}
+        MOLECULER_ENCRYPTION_SECRET: ${MOLECULER_ENCRYPTION_SECRET}
+        ADMIN_USERNAME: rcadmin
+        ADMIN_NAME: Administrator
+        ADMIN_EMAIL: ${ADMIN_EMAIL}
+        ADMIN_PASS: ${ADMIN_PASSWORD}
+        OVERWRITE_SETTING_Show_Setup_Wizard: completed
+        # Berth's ingress terminates TLS and appends the client address to X-Forwarded-For.
+        HTTP_FORWARDED_COUNT: "1"
+      healthcheck:
+        start_period: 300s
+      deploy:
+        resources:
+          limits: {cpus: "1", memory: 1536M}

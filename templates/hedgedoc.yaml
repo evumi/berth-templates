@@ -1,0 +1,84 @@
+id: hedgedoc
+name: HedgeDoc
+icon: hedgedoc
+website: https://hedgedoc.org
+description:
+  en: HedgeDoc, a collaborative real-time Markdown editor (stable 1.x line). Notes and users live in a Berth-managed PostgreSQL database and uploaded images on a volume. Open the public address, register with an email address and password, then create a note. Anonymous notes are off, so only registered users can create notes; set HEDGEDOC_ALLOW_REGISTER to false after creating your accounts. Outgoing mail is not configured.
+  zh: HedgeDoc，支持多人实时协作的 Markdown 编辑器（稳定的 1.x 版本）。笔记和用户保存在 Berth 托管的 PostgreSQL 中，上传的图片保存在数据卷上。打开公网地址，用邮箱和密码注册后即可新建笔记。默认关闭匿名笔记，只有注册用户可以创建笔记；账号建好后可把 HEDGEDOC_ALLOW_REGISTER 设为 false 关闭注册。未配置发信功能。
+databases:
+  - name: hedgedoc-postgres
+    kind: postgres
+    env_prefix: PG
+    # Sequelize sends no unsupported startup parameters; session mode is the safe default.
+    pool_mode: session
+    link_to: [hedgedoc]
+rollouts:
+  hedgedoc:
+    # Uploads are a volume with a single writer and the app migrates its schema on start.
+    strategy: recreate
+    health_path: /_health
+variables:
+  - key: HEDGEDOC_PUBLIC_URL
+    default: ""
+    description:
+      en: Public HTTPS address of this service without a path or port, e.g. https://notes.example.com. Leave empty to use the address Berth assigns.
+      zh: 本服务的公网 HTTPS 地址，不带路径和端口，例如 https://notes.example.com。留空则使用 Berth 分配的地址。
+  - key: HEDGEDOC_SESSION_SECRET
+    generate: secret
+    description:
+      en: Secret that signs login sessions. Changing it signs everyone out.
+      zh: 用于签名登录会话的密钥。更改后所有人需要重新登录。
+  - key: HEDGEDOC_ALLOW_REGISTER
+    default: "true"
+    description:
+      en: Whether anyone may register an account with email and password (true or false). Turn it off once your users exist.
+      zh: 是否允许任何人用邮箱和密码注册账号（true 或 false）。用户建好后建议关闭。
+  - key: HEDGEDOC_ALLOW_ANONYMOUS
+    default: "false"
+    description:
+      en: Whether visitors without an account may create and edit notes (true or false). Unsafe on a public address.
+      zh: 未登录的访客是否可以创建和编辑笔记（true 或 false）。公网环境下不建议开启。
+compose: |
+  services:
+    hedgedoc:
+      # HedgeDoc 1.12.3, official quay.io image (Debian); pinned by manifest digest.
+      image: quay.io/hedgedoc/hedgedoc@sha256:9e5b57ef05b476d2e849042d7915872410a667380c1c29231ff17456e78897a2
+      # The wrapper derives CMD_DOMAIN (host only) and the protocol from the public URL, and waits
+      # for the managed database: its host name does not resolve until it is up and the app does
+      # not retry on its own.
+      command:
+        - /bin/sh
+        - -c
+        - |-
+          U="$${HEDGEDOC_PUBLIC_URL:-$$BERTH_PUBLIC_URL}"
+          case "$$U" in
+            http://*) export CMD_PROTOCOL_USESSL=false; U="$${U#http://}" ;;
+            *) export CMD_PROTOCOL_USESSL=true; U="$${U#https://}" ;;
+          esac
+          export CMD_DOMAIN="$${U%%/*}"
+          until node -e 'require("net").connect(+process.env.PG_PORT,process.env.PG_HOST).on("connect",function(){process.exit(0)}).on("error",function(){process.exit(1)})' 2>/dev/null; do sleep 2; done
+          exec node app.js
+      ports: ["3000"]
+      environment:
+        HEDGEDOC_PUBLIC_URL: ${HEDGEDOC_PUBLIC_URL}
+        PG_HOST: ${PG_HOST}
+        PG_PORT: ${PG_PORT}
+        PG_PASSWORD: ${PG_PASSWORD}
+        CMD_DB_URL: ${PG_URL}
+        CMD_URL_ADDPORT: "false"
+        CMD_SESSION_SECRET: ${HEDGEDOC_SESSION_SECRET}
+        CMD_ALLOW_EMAIL_REGISTER: ${HEDGEDOC_ALLOW_REGISTER}
+        CMD_ALLOW_ANONYMOUS: ${HEDGEDOC_ALLOW_ANONYMOUS}
+        CMD_ALLOW_ANONYMOUS_EDITS: "false"
+        # Berth's ingress terminates TLS and appends the client address to X-Forwarded-For.
+        CMD_TRUST_PROXY: "10.0.0.0/8"
+        CMD_HSTS_ENABLE: "false"
+      volumes:
+        - hedgedoc-uploads:/hedgedoc/public/uploads
+      healthcheck:
+        start_period: 300s
+      deploy:
+        resources:
+          limits: {cpus: "1", memory: 512M}
+  volumes:
+    hedgedoc-uploads: {}

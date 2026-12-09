@@ -1,0 +1,103 @@
+id: plausible
+name: Plausible Analytics
+icon: plausible
+website: https://plausible.io
+description:
+  en: Privacy-friendly, cookie-free web analytics (Community Edition). Accounts and sites live in Berth-managed PostgreSQL, pageview events in a bundled ClickHouse on a volume. The first start creates both databases and takes a few minutes; then open the public URL and register. The first account becomes the owner, and by default later sign-ups need an invitation. Outgoing email (invitations, reports) needs SMTP variables added by you.
+  zh: 注重隐私、不使用 Cookie 的网站统计（社区版）。账号和站点保存在 Berth 托管的 PostgreSQL 中，访问事件保存在内置的 ClickHouse（数据卷）中。首次启动会创建两个数据库，需要几分钟；之后打开公网地址注册，第一个账号即为所有者，默认情况下之后的注册需要邀请。发送邮件（邀请、报告）需要自行添加 SMTP 变量。
+databases:
+  - name: plausible-postgres
+    kind: postgres
+    env_prefix: PG
+    # Ecto migrations take advisory locks and use prepared statements.
+    pool_mode: session
+    link_to: [plausible]
+rollouts:
+  plausible-clickhouse:
+    # Single writer on its volume.
+    strategy: recreate
+  plausible:
+    # Runs database migrations at start: never run two copies.
+    strategy: recreate
+    health_path: /api/health
+variables:
+  - key: SECRET_KEY_BASE
+    generate: secret
+    description:
+      en: Signs sessions and encrypts stored secrets. Keep it fixed, otherwise everyone is signed out.
+      zh: 用于签发会话并加密存储的密钥。请保持固定，否则所有人会被登出。
+  - key: TOTP_VAULT_KEY
+    generate: base64
+    description:
+      en: 32-byte key that encrypts two-factor authentication secrets. Keep it fixed, otherwise users with 2FA are locked out.
+      zh: 32 字节密钥，用于加密双因素认证的秘密。请保持固定，否则启用 2FA 的用户将无法登录。
+  - key: BASE_URL
+    default: ""
+    description:
+      en: Public HTTPS address used in links and the tracking script. Leave empty to use the address Berth assigns.
+      zh: 链接和统计脚本中使用的公网 HTTPS 地址。留空则使用 Berth 分配的地址。
+  - key: DISABLE_REGISTRATION
+    default: "invite_only"
+    description:
+      en: "invite_only: the first account registers freely, later ones need an invitation. false: anyone can register. true: registration is closed."
+      zh: "invite_only：第一个账号可自由注册，之后需要邀请。false：任何人都可注册。true：关闭注册。"
+compose: |
+  services:
+    plausible-clickhouse:
+      # ClickHouse 24.12 (the line Plausible v3.2.2's own compose uses), official image.
+      # Upstream's low-resource XML files cannot be mounted, so the one that matters (mark cache)
+      # and the IPv4 listener are passed as server flags after "--".
+      image: clickhouse/clickhouse-server@sha256:cd450891db46cc6ffe313ca2b0fb7dbfb897a6873ca74a724cbe050a2cf62621
+      command:
+        - "--"
+        - "--listen_host=0.0.0.0"
+        - "--mark_cache_size=524288000"
+        - "--logger.level=warning"
+        - "--logger.console=true"
+      expose: ["8123"]
+      environment:
+        CLICKHOUSE_SKIP_USER_SETUP: "1"
+      volumes:
+        - plausible-clickhouse-data:/var/lib/clickhouse
+      deploy:
+        resources:
+          limits: {cpus: "1.5", memory: 1536M}
+    plausible:
+      # Plausible Community Edition v3.2.2 (latest release), official GHCR image; pinned by manifest digest.
+      image: ghcr.io/plausible/community-edition@sha256:f92a0d7f608187ae6163fb9a033281d0a0c1d4fcb895205676432eff82c9aec4
+      # Upstream runs createdb, migrate, then run. Retry until both databases are up, since
+      # nothing waits for them. The managed database URL carries a sslmode query that Ecto does not know.
+      command:
+        - sh
+        - -c
+        - |
+          export BASE_URL="$${BASE_URL:-$$BERTH_PUBLIC_URL}"
+          export DATABASE_URL="$${PG_URL%%\?*}"
+          until /entrypoint.sh db createdb && /entrypoint.sh db migrate; do
+            echo "databases not ready, retrying"
+            sleep 5
+          done
+          exec /entrypoint.sh run
+      ports: ["8000"]
+      environment:
+        BASE_URL: ${BASE_URL}
+        SECRET_KEY_BASE: ${SECRET_KEY_BASE}
+        TOTP_VAULT_KEY: ${TOTP_VAULT_KEY}
+        DISABLE_REGISTRATION: ${DISABLE_REGISTRATION}
+        PG_URL: ${PG_URL}
+        PG_HOST: ${PG_HOST}
+        PG_PORT: ${PG_PORT}
+        PG_PASSWORD: ${PG_PASSWORD}
+        CLICKHOUSE_DATABASE_URL: http://plausible-clickhouse:8123/plausible_events_db
+        TMPDIR: /var/lib/plausible/tmp
+      volumes:
+        - plausible-data:/var/lib/plausible
+      healthcheck:
+        # First start waits for ClickHouse and runs all migrations.
+        start_period: 600s
+      deploy:
+        resources:
+          limits: {cpus: "1", memory: 1G}
+  volumes:
+    plausible-clickhouse-data: {}
+    plausible-data: {}

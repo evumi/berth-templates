@@ -1,0 +1,121 @@
+id: librechat
+name: LibreChat
+icon: librechat
+website: https://github.com/danny-avila/LibreChat
+description:
+  en: Self-hosted ChatGPT-style chat UI for many model providers, with agents, presets and multi-user sign-in. Accounts and conversations live in the managed MongoDB (database "librechat"); message search uses a private Meilisearch container; uploaded images are kept on a volume. The first account that registers becomes the administrator; add provider API keys in the app (or each user supplies their own). The RAG API and vector database are not included.
+  zh: 自托管的类 ChatGPT 聊天界面，支持多家模型服务商，带 agent、预设和多用户登录。账号和对话保存在托管 MongoDB，消息搜索使用内部的 Meilisearch 容器，上传的图片保存在存储卷。第一个注册的账号自动成为管理员；模型服务商的 API 密钥在应用内填写（或由每位用户自己提供）。不包含 RAG API 和向量数据库。
+databases:
+  - name: librechat-mongodb
+    kind: mongodb
+    env_prefix: MONGO
+    link_to: [librechat]
+rollouts:
+  librechat:
+    # Uploaded images sit on one volume: never run two copies at once.
+    strategy: recreate
+    health_path: /health
+  librechat-meilisearch:
+    strategy: recreate
+    health_path: /health
+variables:
+  - key: DOMAIN_CLIENT
+    default: ""
+    description:
+      en: Public HTTPS address of this service (used in links and sign-in redirects). Leave empty to use the address Berth assigned.
+      zh: 本服务的公网 HTTPS 地址（用于链接和登录跳转）。留空则使用 Berth 分配的地址。
+  - key: ALLOW_REGISTRATION
+    default: "true"
+    description:
+      en: Whether anyone who can open the site may register (true or false). Register the administrator first, then set it to false to close sign-up.
+      zh: 是否允许任何能打开网站的人自行注册（true 或 false）。先注册好管理员，再改为 false 即可关闭注册。
+  - key: JWT_SECRET
+    generate: secret
+    description:
+      en: Signs access tokens. Keep it fixed, otherwise every restart signs everyone out.
+      zh: 访问令牌签名密钥。请保持不变，否则每次重启都会让所有人掉线。
+  - key: JWT_REFRESH_SECRET
+    generate: secret
+    description:
+      en: Signs refresh tokens. Keep it fixed.
+      zh: 刷新令牌签名密钥。请保持不变。
+  - key: CREDS_KEY
+    generate: secret
+    description:
+      en: AES key (32 bytes as 64 hex characters) that encrypts provider API keys saved by users. Changing it makes saved keys unreadable.
+      zh: 加密用户已保存的服务商 API 密钥的 AES 密钥（32 字节，64 位十六进制）。更换后已保存的密钥无法读取。
+  - key: CREDS_IV
+    generate: secret
+    description:
+      en: Initialisation vector for CREDS_KEY. LibreChat needs 16 bytes (32 hex characters), so the first 32 characters of this value are used. Do not change it.
+      zh: CREDS_KEY 的初始向量。LibreChat 需要 16 字节（32 位十六进制），因此取此值的前 32 个字符。请勿更改。
+  - key: MEILI_MASTER_KEY
+    generate: secret
+    description:
+      en: Shared secret between LibreChat and its private Meilisearch container.
+      zh: LibreChat 与其内部 Meilisearch 容器之间的共享密钥。
+compose: |
+  services:
+    librechat:
+      # LibreChat v0.8.9 (upstream's latest tag on 2026-12-08), official Docker Hub image.
+      # ghcr.io/danny-avila/librechat stopped at v0.8.7; this digest is the same as
+      # registry.librechat.ai/librechat-ai/librechat:v0.8.9.
+      image: librechat/librechat@sha256:4a3967a47031c1fdba8302a6a341be7671101e40b617f7934ba25aac69fcea2b
+      # The app exits when MongoDB is not up yet, and both start together: wait for its port.
+      # CREDS_IV must be exactly 32 hex characters; the public URL falls back to Berth's.
+      command:
+        - sh
+        - -c
+        - |
+          export CREDS_IV="$$(printf %s "$$CREDS_IV" | cut -c1-32)"
+          [ -n "$$DOMAIN_CLIENT" ] || export DOMAIN_CLIENT="$$BERTH_PUBLIC_URL"
+          export DOMAIN_SERVER="$$DOMAIN_CLIENT"
+          until node -e "require('net').connect(+process.argv[2], process.argv[1]).on('connect', () => process.exit(0)).on('error', () => process.exit(1))" "$$MONGO_HOST" "$$MONGO_PORT"; do sleep 2; done
+          exec npm run backend
+      ports: ["3080"]
+      environment:
+        HOST: 0.0.0.0
+        PORT: "3080"
+        MONGO_HOST: ${MONGO_HOST}
+        MONGO_PORT: ${MONGO_PORT}
+        MONGO_PASSWORD: ${MONGO_PASSWORD}
+        # The managed URL carries no database name (apps would use "test"); name one explicitly.
+        MONGO_USER: ${MONGO_USER}
+        MONGO_URI: mongodb://${MONGO_USER}:${MONGO_PASSWORD}@${MONGO_HOST}:${MONGO_PORT}/librechat?authSource=admin&replicaSet=rs0
+        DOMAIN_CLIENT: ${DOMAIN_CLIENT}
+        ALLOW_REGISTRATION: ${ALLOW_REGISTRATION}
+        JWT_SECRET: ${JWT_SECRET}
+        JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET}
+        CREDS_KEY: ${CREDS_KEY}
+        CREDS_IV: ${CREDS_IV}
+        SEARCH: "true"
+        MEILI_HOST: http://librechat-meilisearch:7700
+        MEILI_MASTER_KEY: ${MEILI_MASTER_KEY}
+        MEILI_NO_ANALYTICS: "true"
+      volumes:
+        - librechat-images:/app/client/public/images
+        - librechat-uploads:/app/uploads
+        - librechat-logs:/app/api/logs
+      depends_on: [librechat-meilisearch]
+      deploy:
+        resources:
+          limits: {cpus: "1", memory: 1536M}
+    librechat-meilisearch:
+      # Meilisearch v1.60.0, official image; reachable only inside the project.
+      image: getmeili/meilisearch@sha256:baad19324a589607f2d3782923ebbfecc20c1fd57e09a2491234256d35f269c3
+      expose: ["7700"]
+      environment:
+        MEILI_MASTER_KEY: ${MEILI_MASTER_KEY}
+        MEILI_NO_ANALYTICS: "true"
+        MEILI_ENV: production
+        # The index lives on the container filesystem: Meilisearch's memory-mapped files hang
+        # on a Berth volume under gVisor. LibreChat rebuilds the index from MongoDB at start-up.
+        MEILI_DB_PATH: /tmp/data.ms
+        MEILI_MAX_INDEXING_MEMORY: 256MiB
+      deploy:
+        resources:
+          limits: {cpus: "1", memory: 1G}
+  volumes:
+    librechat-images: {}
+    librechat-uploads: {}
+    librechat-logs: {}

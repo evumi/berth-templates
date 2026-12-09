@@ -1,0 +1,67 @@
+id: n8n
+name: n8n
+icon: n8n
+website: https://n8n.io
+description:
+  en: Workflow automation with a visual editor, webhooks and hundreds of integrations. Workflows and credentials live in a Berth-managed PostgreSQL database; the first visit shows the owner account setup, so create it right after deploying. Set the public hostname before the first deploy, and never change the encryption key afterwards or saved credentials become unreadable.
+  zh: 可视化工作流自动化，支持 Webhook 和数百种集成。工作流与凭据保存在 Berth 托管的 PostgreSQL 中；首次访问会进入所有者账号设置页，部署后请立即创建。首次部署前请填好公网域名；之后不要更换加密密钥，否则已保存的凭据将无法解密。
+databases:
+  - name: n8n-postgres
+    kind: postgres
+    env_prefix: DB_POSTGRESDB
+    # Prepared statements and migration locks need a session-affine connection.
+    pool_mode: session
+    link_to: [n8n]
+rollouts:
+  n8n:
+    # Local config and installed community nodes sit on one volume: never run two copies.
+    strategy: recreate
+    # /healthz only says the process is up; readiness waits for the first-boot migrations.
+    health_path: /healthz/readiness
+variables:
+  - key: N8N_HOST
+    required: true
+    description:
+      en: Public hostname without https:// or a path, for example n8n.example.com (or the domain Berth assigns). Used for the editor address and webhook URLs.
+      zh: 公网域名，不含 https:// 和路径，例如 n8n.example.com（或 Berth 分配的域名）。用于编辑器地址和 Webhook URL。
+  - key: N8N_ENCRYPTION_KEY
+    generate: secret
+    description:
+      en: Encrypts saved credentials in the database. It must stay fixed; changing it makes every stored credential unreadable.
+      zh: 加密数据库中保存的凭据。必须保持固定，更换后所有已存凭据都无法解密。
+compose: |
+  services:
+    n8n:
+      # n8n 3.5.4 (latest stable release, 2026-12-07), official Docker Hub image.
+      image: n8nio/n8n@sha256:711ef4abc9c40831af146ee4ee462761af299e24b204d05544f1f95acb325da2
+      # The image entrypoint does not pass a shell through, so the public address comes from a variable.
+      ports: ["5678"]
+      environment:
+        DB_TYPE: postgresdb
+        DB_POSTGRESDB_HOST: ${DB_POSTGRESDB_HOST}
+        DB_POSTGRESDB_PORT: ${DB_POSTGRESDB_PORT}
+        DB_POSTGRESDB_USER: ${DB_POSTGRESDB_USER}
+        DB_POSTGRESDB_PASSWORD: ${DB_POSTGRESDB_PASSWORD}
+        DB_POSTGRESDB_DATABASE: ${DB_POSTGRESDB_NAME}
+        N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY}
+        N8N_HOST: ${N8N_HOST}
+        N8N_PROTOCOL: https
+        N8N_PORT: "5678"
+        N8N_EDITOR_BASE_URL: https://${N8N_HOST}
+        N8N_WEBHOOK_URL: https://${N8N_HOST}/
+        # Berth's ingress terminates TLS: trust one proxy hop for client address and scheme.
+        N8N_PROXY_HOPS: "1"
+        N8N_DIAGNOSTICS_ENABLED: "false"
+        N8N_VERSION_NOTIFICATIONS_ENABLED: "false"
+        GENERIC_TIMEZONE: UTC
+      volumes:
+        - n8n-data:/home/node/.n8n
+      healthcheck:
+        # First boot runs a long schema migration.
+        test: ["CMD", "wget", "-q", "-O", "-", "http://localhost:5678/healthz/readiness"]
+        start_period: 300s
+      deploy:
+        resources:
+          limits: {cpus: "1", memory: 1G}
+  volumes:
+    n8n-data: {}

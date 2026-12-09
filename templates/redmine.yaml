@@ -1,0 +1,71 @@
+id: redmine
+name: Redmine
+icon: redmine
+website: https://www.redmine.org
+description:
+  en: Redmine, the project management and issue tracking web app (7.0). Projects, issues and users live in a Berth-managed PostgreSQL database and attachments on a volume. First sign-in is the built-in account admin with password admin; Redmine forces you to change that password right after signing in, so do it immediately. Host name and protocol (used in e-mail links) are set to the public address on first start and can be changed under Administration > Settings. Plugins and themes cannot be installed from the volume; outgoing mail is not configured.
+  zh: Redmine 项目管理与问题跟踪系统（7.0）。项目、问题和用户保存在 Berth 托管的 PostgreSQL 中，附件保存在数据卷上。首次登录使用内置账号 admin，密码 admin，登录后 Redmine 会强制你立即修改密码，请马上修改。主机名和协议（用于邮件链接）首次启动时会设为公网地址，之后可在“管理 > 设置”中修改。不支持通过数据卷安装插件和主题；未配置发信功能。
+databases:
+  - name: redmine-postgres
+    kind: postgres
+    env_prefix: PG
+    # Rails migrations take a session-level advisory lock, which transaction pooling breaks.
+    pool_mode: session
+    link_to: [redmine]
+rollouts:
+  redmine:
+    # Attachments are one volume with a single writer and the entrypoint migrates the schema on start.
+    strategy: recreate
+    # robots.txt is served without a login and without the Host check.
+    health_path: /robots.txt
+variables:
+  - key: REDMINE_SECRET_KEY_BASE
+    generate: secret
+    description:
+      en: Secret that signs sessions and stored credentials. Keep it stable; changing it signs everyone out.
+      zh: 用于签名会话和加密已保存凭据的密钥。请保持不变，更改后所有人需要重新登录。
+compose: |
+  services:
+    redmine:
+      # Redmine 7.0.4, official image (Debian, Ruby 4.0); pinned by manifest digest.
+      image: redmine@sha256:73ea085954a52f69f202b246b83919826e033a7746dd38db501b6a9753dfec2c
+      # The image's entrypoint writes database.yml and migrates only when the command starts with
+      # "rails", so wait for the managed database first (its host name does not resolve until it
+      # is up) and then call the entrypoint ourselves.
+      command:
+        - /bin/bash
+        - -c
+        - |-
+          export REDMINE_DB_POSTGRES="$$PG_HOST" REDMINE_DB_PORT="$$PG_PORT" REDMINE_DB_USERNAME="$$PG_USER" REDMINE_DB_PASSWORD="$$PG_PASSWORD" REDMINE_DB_DATABASE="$$PG_NAME"
+          until (exec 3<>/dev/tcp/$$PG_HOST/$$PG_PORT) 2>/dev/null; do sleep 2; done
+          # Berth rejects volumes under /usr, so attachments live on a volume at /redmine-files and
+          # Redmine is pointed at it (config/configuration.yml, rewritten on every start).
+          chown redmine:redmine /redmine-files
+          printf 'production:\n  attachments_storage_path: /redmine-files\n' > /usr/src/redmine/config/configuration.yml
+          # A new database has no roles, trackers or issue statuses, and issues cannot be created
+          # without them: load the stock set once (upstream install step 7). The runner call also
+          # runs the migrations through the entrypoint, and while Host name and protocol still hold
+          # Redmine's defaults (localhost:3000, http) it sets them from the public URL, so links in
+          # e-mails are right; changes made later in the Settings page are kept.
+          export REDMINE_LANG=en
+          /docker-entrypoint.sh rails runner 'm = ENV["BERTH_PUBLIC_URL"].to_s.match(%r{\Ahttps?://([^/]+)}); if m && Setting.host_name == "localhost:3000"; Setting.host_name = m[1]; Setting.protocol = (ENV["BERTH_PUBLIC_URL"].start_with?("https") ? "https" : "http"); end; exit(Role.where(builtin: 0).exists? ? 0 : 1)' || /docker-entrypoint.sh rake redmine:load_default_data || exit 1
+          exec /docker-entrypoint.sh rails server -b 0.0.0.0
+      ports: ["3000"]
+      environment:
+        # The split database fields; the command maps them to the names the entrypoint reads.
+        PG_HOST: ${PG_HOST}
+        PG_PORT: ${PG_PORT}
+        PG_USER: ${PG_USER}
+        PG_PASSWORD: ${PG_PASSWORD}
+        PG_NAME: ${PG_NAME}
+        REDMINE_SECRET_KEY_BASE: ${REDMINE_SECRET_KEY_BASE}
+      volumes:
+        - redmine-files:/redmine-files
+      healthcheck:
+        # First start runs the whole schema migration and seeds the default data.
+        start_period: 300s
+      deploy:
+        resources:
+          limits: {cpus: "1", memory: 1G}
+  volumes:
+    redmine-files: {}

@@ -1,0 +1,66 @@
+id: wikijs
+name: Wiki.js
+icon: wikijs
+website: https://js.wiki
+description:
+  en: Wiki with a visual and Markdown editor, page history, search and permissions. Pages and settings live in a Berth-managed PostgreSQL database; uploaded files stay on a volume. The first start creates the administrator account from the admin email and password variables, so sign in with those. Without SMTP configured, no emails are sent.
+  zh: 支持可视化与 Markdown 编辑、页面历史、搜索和权限管理的 Wiki。页面和设置保存在 Berth 托管的 PostgreSQL 中，上传文件保存在数据卷上。首次启动时会用管理员邮箱和密码变量创建管理员账号，请用它们登录。未配置 SMTP 时不会发送邮件。
+databases:
+  - name: wikijs-postgres
+    kind: postgres
+    env_prefix: DB
+    # Wiki.js listens for changes with LISTEN/NOTIFY and keeps long-lived sessions.
+    pool_mode: session
+    link_to: [wikijs]
+rollouts:
+  wikijs:
+    # Uploads sit on one volume and migrations run at start: never run two copies.
+    strategy: recreate
+    health_path: /_live
+variables:
+  - key: ADMIN_EMAIL
+    required: true
+    description:
+      en: Email of the administrator account created on the first start. Changing it later does not rename the account.
+      zh: 首次启动时创建的管理员账号邮箱。之后修改此变量不会更改已有账号。
+  - key: ADMIN_PASS
+    generate: password
+    description:
+      en: Password of the administrator account, read only on the first start. Changing it later has no effect; change it inside Wiki.js instead.
+      zh: 管理员账号的密码，仅在首次启动时读取。之后修改此变量不会生效，请在 Wiki.js 内修改。
+compose: |
+  services:
+    wikijs:
+      # Wiki.js 3.8.1 (latest stable release, 2026-12-04), official image.
+      image: ghcr.io/requarks/wiki@sha256:6cca7e54cedf22297b490174cb6072ca2ba0a0fa12c7d3941fa1b320736dc674
+      # The managed database's hostname does not resolve until it has started and Wiki.js gives up on
+      # its first failed connection, so wait for it. The image reads the password as DB_PASS.
+      command:
+        - sh
+        - -c
+        - |
+          export DB_PASS="$$DB_PASSWORD"
+          until node -e "require('net').connect(Number(process.env.DB_PORT),process.env.DB_HOST).on('connect',function(){process.exit(0)}).on('error',function(){process.exit(1)})"; do sleep 2; done
+          exec node --no-experimental-webstorage backend
+      ports: ["3000"]
+      environment:
+        DB_HOST: ${DB_HOST}
+        DB_PORT: ${DB_PORT}
+        DB_USER: ${DB_USER}
+        DB_NAME: ${DB_NAME}
+        DB_PASSWORD: ${DB_PASSWORD}
+        # The default schema `wiki` needs search_path, which the managed pooler drops from the
+        # connection's startup options, so tables would be missing on some connections.
+        DB_SCHEMA: public
+        DB_SSL: "false"
+        ADMIN_EMAIL: ${ADMIN_EMAIL}
+        ADMIN_PASS: ${ADMIN_PASS}
+      volumes:
+        - wikijs-data:/wiki/data
+      healthcheck:
+        start_period: 300s
+      deploy:
+        resources:
+          limits: {cpus: "1", memory: 1536M}
+  volumes:
+    wikijs-data: {}
