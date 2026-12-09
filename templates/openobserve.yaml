@@ -1,0 +1,55 @@
+id: openobserve
+name: OpenObserve
+icon: openobserve
+website: https://openobserve.ai
+description:
+  en: >-
+    OpenObserve, an observability platform for logs, metrics and traces with a web console, SQL search and
+    dashboards. Data and metadata live on a volume (local disk storage). The root account is created from ROOT_EMAIL and
+    ROOT_PASSWORD on the first start (the password is in the variables; members and owners can reveal it); changing them later has
+    no effect. Send OTLP over HTTP to the service's HTTPS address (for example POST /api/default/v1/traces, /v1/logs with
+    Basic authentication), and OTLP over gRPC to openobserve:5081 from services in the same project (organization header
+    "default"). Publishing gRPC 5081 to the internet needs a public TCP port in Berth, which cannot be combined with the project-internal 5081 this template exposes.
+  zh: >-
+    OpenObserve，日志、指标和链路追踪的可观测性平台，带网页控制台、SQL 查询和仪表盘。数据和元数据保存在存储卷里（本地磁盘存储）。
+    首次启动会用 ROOT_EMAIL 和 ROOT_PASSWORD 创建 root 账号（密码在变量里，成员和所有者可查看），之后再改这两个变量不会生效。
+    OTLP over HTTP 发到本服务的 HTTPS 地址（例如 POST /api/default/v1/traces、/v1/logs，使用 Basic 认证）；
+    同一项目里的服务可通过 openobserve:5081 使用 OTLP over gRPC（organization 请求头填 default）。
+    要把 gRPC 5081 开放到公网需要 Berth 的公网 TCP 端口，而它与本模板为项目内部开放的 5081 不能同时使用。
+rollouts:
+  openobserve:
+    # Metadata (SQLite) and the data files sit on one volume: never run two copies.
+    strategy: recreate
+    health_path: /healthz
+variables:
+  - key: ROOT_EMAIL
+    required: true
+    description:
+      en: Email address of the root user, used to sign in.
+      zh: root 用户的邮箱，用于登录。
+  # OpenObserve refuses a password without a special character; a base64 value always ends in "=".
+  - key: ROOT_PASSWORD
+    generate: base64
+    description:
+      en: Password of the root user, used on the first start only. Change it in OpenObserve afterwards; later edits here have no effect.
+      zh: root 用户的密码，仅首次启动时使用。之后请在 OpenObserve 里修改，再改这里不会生效。
+compose: |
+  services:
+    openobserve:
+      # OpenObserve v1.2.0, official image; pinned by manifest digest.
+      image: openobserve/openobserve@sha256:896361d533cac56ef346d940b1ddd6664e04d5f9606bd80b4a2e28069a33020e
+      ports: ["5080"]
+      # OTLP gRPC for services in the same project.
+      expose: ["5081"]
+      environment:
+        ZO_ROOT_USER_EMAIL: ${ROOT_EMAIL}
+        ZO_ROOT_USER_PASSWORD: ${ROOT_PASSWORD}
+        ZO_DATA_DIR: /data
+        ZO_TELEMETRY: "false"
+      volumes:
+        - openobserve-data:/data
+      deploy:
+        resources:
+          limits: {cpus: "1", memory: 1G}
+  volumes:
+    openobserve-data: {}

@@ -73,6 +73,7 @@
 | `ntfy` | [ntfy](https://ntfy.sh) 基于 HTTP 的简单推送通知服务 | 无；1 个数据卷 |
 | `odoo` | [Odoo](https://www.odoo.com) Odoo 社区版，开源企业管理套件（CRM、销售、会计、库存等，应用可在“应用”菜单中安装） | 托管 PostgreSQL（会话池）；1 个数据卷 |
 | `open-webui` | [Open WebUI](https://github.com/open-webui/open-webui) 自托管的聊天界面，对接 OpenAI 兼容的 API | 无；1 个数据卷 |
+| `openobserve` | [OpenObserve](https://openobserve.ai) 日志、指标和链路追踪的可观测性平台，支持 OTLP over HTTP 和 gRPC（gRPC 供同一项目里的服务使用） | 无；1 个数据卷 |
 | `outline` | [Outline](https://www.getoutline.com) 团队知识库和 Wiki，支持多人实时协作编辑 | 托管 PostgreSQL（会话池） 和 Redis；1 个数据卷 |
 | `paperless-ngx` | [Paperless-ngx](https://docs.paperless-ngx.com) 文档管理系统，可扫描、OCR、打标签并归档文档 | 托管 PostgreSQL（会话池） 和 Redis；3 个数据卷 |
 | `photoprism` | [PhotoPrism](https://www.photoprism.app) 带自动索引、搜索和地图的照片库 | 无；2 个数据卷 |

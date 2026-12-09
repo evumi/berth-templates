@@ -22,8 +22,24 @@ import (
 
 	"github.com/evumi/berth/internal/core"
 	"github.com/evumi/berth/internal/panel/compose"
+	"github.com/evumi/berth/internal/panel/deploy/memstore"
 	"github.com/evumi/berth/internal/panel/store"
 )
+
+// fileSecrets wraps the installer's secrets with one that can also encrypt service files
+// (compose top-level configs). It is set by external_configfiles_test.go, which scripts/validate.sh
+// adds only for a Berth checkout that has config-file support; nil means older panels.
+var fileSecrets func(compose.Encrypter) compose.Encrypter
+
+// externalSetup is the checkout's setup plus an importer whose secrets box can store config files.
+func externalSetup(t *testing.T) (*memstore.Store, string, *core.Project, *core.Environment, *Installer) {
+	t.Helper()
+	ms, org, p, env, in := setup(t)
+	if fileSecrets != nil {
+		in.Importer.Secrets = fileSecrets(in.Importer.Secrets)
+	}
+	return ms, org, p, env, in
+}
 
 // selectedIDs is BERTH_TEMPLATE_IDS: the templates the per-template checks are limited to.
 // Empty means all. The whole catalog is always loaded.
@@ -188,7 +204,7 @@ func TestExternalCatalogSub2APIManagedPostgres(t *testing.T) {
 		for _, mode := range []string{"new", "existing"} {
 			t.Run(mode, func(t *testing.T) {
 				ctx := context.Background()
-				ms, org, p, env, in := setup(t)
+				ms, org, p, env, in := externalSetup(t)
 				iso := &fakeIsolator{}
 				in.Databases.Isolator = iso
 				choice := DatabaseChoice{Mode: mode}
@@ -283,7 +299,7 @@ func TestExternalCatalogSub2APIStartupLifecycle(t *testing.T) {
 		if tpl.ID != "sub2api" {
 			continue
 		}
-		_, org, p, _, in := setup(t)
+		_, org, p, _, in := externalSetup(t)
 		res, err := in.Install(context.Background(), org, p.ID, "usr_x", &tpl, externalInputs(&tpl), false,
 			map[string]DatabaseChoice{"REDIS": {Mode: "new"}})
 		if err != nil {
@@ -368,7 +384,7 @@ func TestExternalCatalogNewInstall(t *testing.T) {
 	ctx := context.Background()
 	for _, tpl := range selectedCatalog(t) {
 		t.Run(tpl.ID, func(t *testing.T) {
-			ms, org, p, env, in := setup(t)
+			ms, org, p, env, in := externalSetup(t)
 			choices := map[string]DatabaseChoice{}
 			for _, d := range tpl.Databases {
 				if d.Bind == "existing" {
@@ -462,7 +478,7 @@ func TestExternalCatalogBindExisting(t *testing.T) {
 			continue
 		}
 		t.Run(tpl.ID, func(t *testing.T) {
-			ms, org, p, env, in := setup(t)
+			ms, org, p, env, in := externalSetup(t)
 			iso := &fakeIsolator{}
 			in.Databases.Isolator = iso
 			choices := map[string]DatabaseChoice{}
@@ -534,4 +550,21 @@ func linkedVars(t *testing.T, ms store.Store, org, envID string, res *Result, na
 	}
 	t.Fatalf("service %s not installed", name)
 	return nil
+}
+
+// TestExternalCatalogConfigFilesSupported only explains, on a Berth checkout without config-file
+// support, why templates with `configs` are not checked for their files.
+func TestExternalCatalogConfigFilesSupported(t *testing.T) {
+	if fileSecrets != nil {
+		return
+	}
+	for _, tpl := range selectedCatalog(t) {
+		var doc struct {
+			Configs map[string]any `yaml:"configs"`
+		}
+		if err := yaml.Unmarshal([]byte(tpl.Compose), &doc); err == nil && len(doc.Configs) > 0 {
+			t.Logf("%s: has config files, not checked: this Berth checkout has no config-file support (older panel)", tpl.ID)
+		}
+	}
+	t.Skip("this Berth checkout has no config-file support: config files are not checked")
 }

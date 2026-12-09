@@ -74,6 +74,7 @@ template is `templates/<id>.yaml`, in the same format as Berth's embedded
 | `ntfy` | [ntfy](https://ntfy.sh) Simple HTTP-based push notification server | none; 1 volume |
 | `odoo` | [Odoo](https://www.odoo.com) Odoo Community, the open-source business suite (CRM, sales, accounting, inventory and more apps you install from the Apps menu) | Managed PostgreSQL (session pool); 1 volume |
 | `open-webui` | [Open WebUI](https://github.com/open-webui/open-webui) Self-hosted chat interface for OpenAI-compatible APIs | none; 1 volume |
+| `openobserve` | [OpenObserve](https://openobserve.ai) Observability platform for logs, metrics and traces with OTLP over HTTP and gRPC (gRPC for services in the same project) | none; 1 volume |
 | `outline` | [Outline](https://www.getoutline.com) Team knowledge base and wiki with real-time collaborative editing | Managed PostgreSQL (session pool) and Redis; 1 volume |
 | `paperless-ngx` | [Paperless-ngx](https://docs.paperless-ngx.com) Document management system that scans, OCRs, tags and archives your documents | Managed PostgreSQL (session pool) and Redis; 3 volumes |
 | `photoprism` | [PhotoPrism](https://www.photoprism.app) Photo library with automatic indexing, search and maps | none; 2 volumes |

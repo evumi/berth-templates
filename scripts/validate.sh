@@ -21,7 +21,15 @@ tpldir=$(cd "${BERTH_TEMPLATES_DIR:-$root/templates}" && pwd)
 dist=${BERTH_DIST_DIR:-$tmp/dist}
 case $dist in /*) ;; *) dist="$PWD/$dist" ;; esac
 (cd "$root" && go run ./cmd/build -templates "$tpldir" -o "$dist")
-printf '{"Replace":{"%s/zz_external_catalog_test.go":"%s/validate/external_catalog_test.go"}}\n' "$pkg" "$root" >"$tmp/overlay.json"
+# Config files (compose top-level configs) need a secrets box that can encrypt service files;
+# the test box for it is added only where the checkout supports them, older panels skip the check.
+extra=
+if test -f "$berth/internal/core/servicefile.go"; then
+	extra=$(printf ',"%s/zz_external_configfiles_test.go":"%s/validate/external_configfiles_test.go"' "$pkg" "$root")
+else
+	echo "note: $berth has no config-file support (older panel): config files are not checked" >&2
+fi
+printf '{"Replace":{"%s/zz_external_catalog_test.go":"%s/validate/external_catalog_test.go"%s}}\n' "$pkg" "$root" "$extra" >"$tmp/overlay.json"
 cd "$berth"
 BERTH_TEMPLATES_DIR="$tpldir" BERTH_CATALOG_JSON="$dist/catalog.json" BERTH_TEMPLATE_IDS="$ids" \
 	go test -overlay "$tmp/overlay.json" -count=1 -run 'TestExternalCatalog' -v ./internal/panel/templates/
