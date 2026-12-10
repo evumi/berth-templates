@@ -12,7 +12,7 @@ permissions:
 env:
   GOTOOLCHAIN: auto
   CGO_ENABLED: '0'
-  PUBLISH: "${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}"
+  PUBLISH: "${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' }}"
 jobs:
   validate-and-publish:
     runs-on: ubuntu-24.04
@@ -39,13 +39,30 @@ jobs:
       env:
         BERTH_DIST_DIR: dist
       run: scripts/validate.sh berth
+    - name: Prepare and sign latest.json
+      if: env.PUBLISH == 'true'
+      env:
+        MINISIGN_SECRET_KEY: "${{ secrets.MINISIGN_SECRET_KEY }}"
+        MINISIGN_PASSWORD: "${{ secrets.MINISIGN_PASSWORD }}"
+      run: |
+        set -eu
+        if [ -z "${MINISIGN_SECRET_KEY:-}" ]; then
+          echo "::error title=Missing signing key::MINISIGN_SECRET_KEY is required to publish a signed template catalog."
+          exit 1
+        fi
+        published_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+        echo "PUBLISHED_AT=${published_at}" >> "$GITHUB_ENV"
+        python3 scripts/publish-r2.py dist --commit "$GITHUB_SHA" --published-at "$published_at" --write-pointer
+        # Refuses a key whose public half is not updates.ReleasePublicKey.
+        (cd berth && go run ./tools/release-sign -trusted-comment "berth-templates ${GITHUB_SHA} v1/latest.json" "$GITHUB_WORKSPACE/dist/latest.json")
+        cat dist/latest.json.minisig
     - name: Install R2 publishing dependency
       if: env.PUBLISH == 'true'
       run: |
         python3 -m venv "$RUNNER_TEMP/r2-aws"
         "$RUNNER_TEMP/r2-aws/bin/pip" install awscli==1.46.2
         echo "$RUNNER_TEMP/r2-aws/bin" >> "$GITHUB_PATH"
-    - name: Publish the validated catalog, then move latest.json
+    - name: Publish the validated catalog, signature, then move latest.json
       if: env.PUBLISH == 'true'
       env:
         R2_ACCOUNT_ID: "${{ vars.R2_ACCOUNT_ID }}"
@@ -54,4 +71,4 @@ jobs:
         R2_PREFIX: "${{ vars.R2_PREFIX || 'berth-templates' }}"
         R2_ACCESS_KEY_ID: "${{ secrets.R2_ACCESS_KEY_ID }}"
         R2_SECRET_ACCESS_KEY: "${{ secrets.R2_SECRET_ACCESS_KEY }}"
-      run: python3 scripts/publish-r2.py dist --commit "$GITHUB_SHA" --published-at "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+      run: python3 scripts/publish-r2.py dist --commit "$GITHUB_SHA" --published-at "$PUBLISHED_AT" --require-signature
