@@ -44,6 +44,46 @@ class PublishTest(unittest.TestCase):
             self.assertEqual(latest['sha256'], sha)
             self.assertEqual(latest['path'], f'v1/catalog/{sha}.json')
 
+    def test_signed_catalog_uploads_signature_before_pointer(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            write(d, [{'id': 'magpie'}])
+            commit = 'b' * 40
+            published_at = '2026-12-10T00:00:00Z'
+            publish_r2.write_pointer(d, commit, published_at)
+            sig = 'untrusted comment: signature\nRWSigLine\ntrusted comment: berth-templates test\nGlobalSigLine\n'
+            (d / 'latest.json.minisig').write_text(sig, encoding='utf-8')
+            p = FakePublisher()
+            publish_r2.publish(p, d, commit, published_at, require_signature=True)
+            sha = publish_r2.digest(d / 'catalog.json')
+            self.assertEqual(p.order, [f'v1/catalog/{sha}.json', 'v1/latest.json.minisig', 'v1/latest.json'])
+            self.assertEqual(p.objects['v1/latest.json.minisig'].decode('utf-8'), sig)
+            self.assertEqual(json.loads(p.objects['v1/latest.json'])['commit'], commit)
+
+    def test_require_signature_rejects_missing_mismatched_or_malformed(self):
+        commit = 'c' * 40
+        published_at = '2026-12-10T00:00:00Z'
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            write(d, [{'id': 'magpie'}])
+            publish_r2.write_pointer(d, commit, published_at)
+            p = FakePublisher()
+            with self.assertRaises(ValueError):
+                publish_r2.publish(p, d, commit, published_at, require_signature=True)
+            self.assertEqual(p.order, [])
+            (d / 'latest.json.minisig').write_text('not a minisig\n', encoding='utf-8')
+            with self.assertRaises(ValueError):
+                publish_r2.publish(p, d, commit, published_at, require_signature=True)
+            self.assertEqual(p.order, [])
+            (d / 'latest.json.minisig').write_text(
+                'untrusted comment: sig\nline2\ntrusted comment: ok\nline4\n',
+                encoding='utf-8',
+            )
+            (d / 'latest.json').write_text('{"tampered": true}\n', encoding='utf-8')
+            with self.assertRaises(ValueError):
+                publish_r2.publish(p, d, commit, published_at, require_signature=True)
+            self.assertEqual(p.order, [])
+
     def test_rejects_stale_digest(self):
         with tempfile.TemporaryDirectory() as d:
             d = Path(d)

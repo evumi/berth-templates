@@ -3,6 +3,7 @@
 
 Same shape as Berth's scripts/ci/publish-r2.py:
   <prefix>/v1/catalog/<sha256>.json  immutable, content addressed, never overwritten
+  <prefix>/v1/latest.json.minisig    no-store minisign signature of v1/latest.json
   <prefix>/v1/latest.json            no-store pointer {schema, sha256, size, path, commit, published_at}
 Every object is downloaded back through the public origin and compared before the pointer moves.
 """
@@ -75,7 +76,8 @@ class Publisher:
             if existing.get('Metadata', {}).get('sha256') != sha or existing['ContentLength'] != path.stat().st_size:
                 raise ValueError('Refusing to overwrite immutable object: ' + key)
             return
-        result = self.aws('put-object', '--bucket', self.bucket, '--key', self.prefix + '/' + key, '--body', str(path), '--metadata', 'sha256=' + sha, '--cache-control', 'public, max-age=31536000, immutable' if immutable else 'no-store', '--content-type', 'application/json')
+        content_type = 'application/json' if key.endswith('.json') else 'text/plain; charset=utf-8'
+        result = self.aws('put-object', '--bucket', self.bucket, '--key', self.prefix + '/' + key, '--body', str(path), '--metadata', 'sha256=' + sha, '--cache-control', 'public, max-age=31536000, immutable' if immutable else 'no-store', '--content-type', content_type)
         if result is None:
             raise RuntimeError('R2 upload failed')
 
@@ -91,17 +93,54 @@ def pointer(sha, size, commit, published_at):
     return dict(schema=SCHEMA, sha256=sha, size=size, path=f'v1/catalog/{sha}.json', commit=commit, published_at=published_at)
 
 
-def publish(publisher, directory, commit, published_at):
+def pointer_bytes(sha, size, commit, published_at):
+    return (json.dumps(pointer(sha, size, commit, published_at), sort_keys=True, indent=2) + '\n').encode()
+
+
+def write_pointer(directory, commit, published_at):
     catalog, sha = prepare(directory)
+    latest = directory / 'latest.json'
+    latest.write_bytes(pointer_bytes(sha, catalog.stat().st_size, commit, published_at))
+    print('Wrote pointer:', latest, sha, flush=True)
+    return latest, sha
+
+
+def validate_signature(sig_path):
+    if sig_path.is_symlink() or not sig_path.is_file() or sig_path.stat().st_size <= 0:
+        raise ValueError('latest.json.minisig must be a regular, non-empty file')
+    lines = [line for line in sig_path.read_text(encoding='utf-8').splitlines() if line.strip()]
+    if len(lines) < 4 or not lines[0].startswith('untrusted comment:'):
+        raise ValueError('latest.json.minisig is not a valid minisign signature')
+
+
+def publish(publisher, directory, commit, published_at, require_signature=False):
+    catalog, sha = prepare(directory)
+    expected_latest = pointer_bytes(sha, catalog.stat().st_size, commit, published_at)
+    sig_path = directory / 'latest.json.minisig'
+    latest_path = directory / 'latest.json'
+    signed = sig_path.exists() or sig_path.is_symlink()
+    if require_signature and not signed:
+        raise ValueError('latest.json.minisig is required')
+    if signed:
+        if latest_path.is_symlink() or not latest_path.is_file() or latest_path.read_bytes() != expected_latest:
+            raise ValueError('latest.json must match the catalog pointer signed by latest.json.minisig')
+        validate_signature(sig_path)
     key = f'v1/catalog/{sha}.json'
     publisher.put(key, catalog)
     publisher.verify(key, catalog)
     print('Verified public catalog:', key, flush=True)
-    with tempfile.TemporaryDirectory() as d:
-        latest = Path(d) / 'latest.json'
-        latest.write_text(json.dumps(pointer(sha, catalog.stat().st_size, commit, published_at), sort_keys=True, indent=2) + '\n')
-        publisher.put('v1/latest.json', latest, immutable=False)
-        publisher.verify('v1/latest.json', latest)
+    if signed:
+        publisher.put('v1/latest.json.minisig', sig_path, immutable=False)
+        publisher.verify('v1/latest.json.minisig', sig_path)
+        print('Verified public pointer signature: v1/latest.json.minisig', flush=True)
+        publisher.put('v1/latest.json', latest_path, immutable=False)
+        publisher.verify('v1/latest.json', latest_path)
+    else:
+        with tempfile.TemporaryDirectory() as d:
+            latest = Path(d) / 'latest.json'
+            latest.write_bytes(expected_latest)
+            publisher.put('v1/latest.json', latest, immutable=False)
+            publisher.verify('v1/latest.json', latest)
     print('Published catalog', sha)
 
 
@@ -110,7 +149,12 @@ if __name__ == '__main__':
     parser.add_argument('directory', type=Path)
     parser.add_argument('--commit', required=True)
     parser.add_argument('--published-at', required=True)
+    parser.add_argument('--write-pointer', action='store_true')
+    parser.add_argument('--require-signature', action='store_true')
     args = parser.parse_args()
     if not re.fullmatch(r'[0-9a-f]{40}', args.commit):
         raise SystemExit('--commit must be a full commit sha')
-    publish(Publisher(), args.directory, args.commit, args.published_at)
+    if args.write_pointer:
+        write_pointer(args.directory, args.commit, args.published_at)
+    else:
+        publish(Publisher(), args.directory, args.commit, args.published_at, require_signature=args.require_signature)
